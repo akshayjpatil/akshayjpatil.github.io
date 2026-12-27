@@ -62,6 +62,8 @@ Jobs, projects, skills and education also appear on the one-page résumé at `/r
 
 Highlights, articles, skills and education are in `src/data/profile.ts`. The changes in the game at `/play/` are in `src/data/bumps.ts`.
 
+The fighter jet game at the top of the home page is drawn with WebGPU and appears only in browsers that have it: its rules are in `src/lib/jet.ts` and its drawing code is in `src/jet/`.
+
 Do not add a phone number or an email address anywhere in `src/` or `public/`.
 
 ## Deploy

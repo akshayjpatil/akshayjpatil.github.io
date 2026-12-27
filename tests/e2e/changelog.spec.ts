@@ -83,6 +83,8 @@ test('versions are shown with a "v" and the newest is marked', async ({ page }) 
 
 test('"Back to latest" appears without moving anything', async ({ page }) => {
   await page.goto('/');
+  // This browser cannot draw the jet game, whose stage goes away while the page loads.
+  await expect(page.locator('[data-jet]')).toBeHidden();
   const below = page.getByRole('link', { name: 'Stable release' });
   const before = await below.boundingBox();
   // Same role as the latest version, so only the button differs.

@@ -2,6 +2,7 @@
 import { getCollection } from 'astro:content';
 import Articles from '../components/Articles.astro';
 import Highlights from '../components/Highlights.astro';
+import JetGame from '../components/JetGame.astro';
 import Release from '../components/Release.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import VersionHero from '../components/VersionHero.astro';
@@ -29,6 +30,7 @@ const startsOpen = (version: string) =>
       setTimeout(() => (style.visibility = ''), 2000);
     }
   </script>
+  <JetGame />
   <div class="page">
     <main>
       <VersionHero releases={releases} />
