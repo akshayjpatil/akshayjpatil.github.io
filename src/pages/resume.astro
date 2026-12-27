@@ -1,0 +1,129 @@
+---
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import { education, profile, resumeSummary, skills } from '../data/profile';
+import Base from '../layouts/Base.astro';
+import { compareVersions, majorOf, releaseKind } from '../lib/versions';
+import '../styles/resume.css';
+
+const releases = (await getCollection('releases')).sort((a, b) =>
+  compareVersions(b.data.version, a.data.version),
+);
+const versions = releases.map(({ data }) => data.version);
+const currentMajor = majorOf(versions[0], versions);
+const { roleThen, placeThen } = releases.find(({ data }) => data.version === currentMajor)!.data;
+
+const withContent = async (release: CollectionEntry<'releases'>) => ({
+  ...release.data,
+  Content: (await render(release)).Content,
+});
+const isJob = ({ data: { version } }: CollectionEntry<'releases'>) =>
+  releaseKind(version) === 'major' && version !== education.since;
+const isProject = ({ data: { version } }: CollectionEntry<'releases'>) =>
+  releaseKind(version) === 'minor';
+
+const sections = [
+  {
+    id: 'experience',
+    heading: 'Experience',
+    entries: await Promise.all(releases.filter(isJob).map(withContent)),
+  },
+  {
+    id: 'open-source',
+    heading: 'Open source',
+    entries: await Promise.all(releases.filter(isProject).map(withContent)),
+  },
+];
+
+// A project's own links are listed with the project.
+const projectUrls = new Set(
+  sections.flatMap(({ entries }) => entries.flatMap(({ links }) => links.map(({ url }) => url))),
+);
+const contacts = profile.links.filter(({ url }) => !projectUrls.has(url));
+
+/** Links show their address, so that they still work on paper. */
+const readable = (url: string) => url.replace(/^https:\/\/(www\.)?/, '');
+---
+
+<Base title={`${profile.name}, résumé`} description={resumeSummary}>
+  <div class="page resume">
+    <nav class="controls">
+      <a href="/">Back to the changelog</a>
+      <button type="button" data-print hidden>Print or save as PDF</button>
+    </nav>
+    <main>
+      <header>
+        <h1>{profile.name}</h1>
+        <p class="role">{roleThen}</p>
+        <ul class="row" role="list">
+          <li>{placeThen}</li>
+          {
+            contacts.map(({ url }) => (
+              <li>
+                <a href={url}>{readable(url)}</a>
+              </li>
+            ))
+          }
+        </ul>
+        <p class="about">{resumeSummary}</p>
+      </header>
+
+      {
+        sections.map(({ id, heading, entries }) => (
+          <section aria-labelledby={id}>
+            <h2 id={id}>{heading}</h2>
+            {entries.map(({ title, when, organization, location, summary, links, Content }) => (
+              <article>
+                <div class="title">
+                  <h3>{title}</h3>
+                  {organization && <p>{[organization, location].filter(Boolean).join(', ')}</p>}
+                  <p class="when">{when}</p>
+                </div>
+                <p class="summary">{summary}</p>
+                <Content />
+                {links.length > 0 && (
+                  <ul class="row" role="list">
+                    {links.map(({ label, url }) => (
+                      <li>
+                        {label}: <a href={url}>{readable(url)}</a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </article>
+            ))}
+          </section>
+        ))
+      }
+
+      <section aria-labelledby="skills">
+        <h2 id="skills">Skills</h2>
+        <ul class="skills" role="list">
+          {
+            skills.map(({ label, items }) => (
+              <li>
+                <strong>{label}:</strong> {items.join(', ')}
+              </li>
+            ))
+          }
+        </ul>
+      </section>
+
+      <section aria-labelledby="education">
+        <h2 id="education">Education</h2>
+        <article>
+          <div class="title">
+            <h3>{education.degree}</h3>
+            <p class="when">{education.when}</p>
+          </div>
+          <p>{education.school}, {education.place}</p>
+        </article>
+      </section>
+    </main>
+  </div>
+</Base>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>('[data-print]')!;
+  button.addEventListener('click', () => window.print());
+  button.hidden = false;
+</script>

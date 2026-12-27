@@ -1,0 +1,312 @@
+---
+import { articles, profile } from '../data/profile';
+import Base from '../layouts/Base.astro';
+import { FIRST_VERSION, ROUND_SIZE } from '../lib/quiz';
+
+const article = articles.find(({ url }) => url.includes('will-semantic-versioning'))!;
+const choices = [
+  { kind: 'major', label: 'Major' },
+  { kind: 'minor', label: 'Minor' },
+  { kind: 'patch', label: 'Patch' },
+];
+---
+
+<Base
+  title={`Guess the version bump, ${profile.name}`}
+  description={`Is it a major, minor or patch release? A quick game of ${ROUND_SIZE} changes.`}
+>
+  <div class="page">
+    <nav><a href="/">Back to the changelog</a></nav>
+    <main>
+      <header>
+        <h1>Guess the version bump</h1>
+        <p class="intro">
+          You look after a component library that is already past 1.0.0 and follows semantic
+          versioning. Is each change a major, minor or patch release?
+        </p>
+        <p class="intro">Major breaks existing code, minor adds something, patch fixes something.</p>
+      </header>
+
+      <p class="version" data-version>v{FIRST_VERSION}</p>
+
+      <noscript><p class="note">This game needs JavaScript.</p></noscript>
+
+      <section class="columns" aria-label="Current change" data-game hidden>
+        <p class="step" id="step" data-step></p>
+        <div>
+          <h2 class="change" tabindex="-1" aria-describedby="step" data-change></h2>
+          <div class="choices" role="group" aria-label="Release type">
+            {
+              choices.map(({ kind, label }, i) => (
+                <button type="button" class={kind} aria-keyshortcuts={`${i + 1}`} data-choice={kind}>
+                  <svg class="check" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M2 8.5l4 4 8-9" />
+                  </svg>
+                  <svg class="cross" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M3 3l10 10M13 3L3 13" />
+                  </svg>
+                  {label}
+                </button>
+              ))
+            }
+          </div>
+          <div class="outcome">
+            <p class="keys" data-keys>
+              With the question or an answer focused, you can also press 1, 2 or 3.
+            </p>
+            <div class="result" role="status" data-result></div>
+            <button type="button" data-next hidden>Next</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="columns" aria-labelledby="score" data-end hidden>
+        <p class="step">Your score</p>
+        <div>
+          <h2 class="score" id="score" tabindex="-1" data-score></h2>
+          <p class="verdict" data-verdict></p>
+          <div class="actions">
+            <button type="button" data-again>Play again</button>
+            <button type="button" data-copy>Copy result</button>
+          </div>
+          <p class="copied" role="status" data-copied></p>
+          <textarea rows="3" readonly aria-label="Your result" data-fallback hidden></textarea>
+          <ul class="plain-list" role="list">
+            <li>Read more: <a class="docs" href={article.url}>{article.title}</a></li>
+            <li><a href="/">Back to the changelog</a></li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+</Base>
+
+<script>
+  import '../scripts/play';
+</script>
+
+<style>
+  nav {
+    margin-bottom: clamp(1.5rem, 5vw, 3rem);
+  }
+
+  h1 {
+    font-size: clamp(2rem, 5vw, 2.75rem);
+    font-weight: 750;
+    letter-spacing: -0.02em;
+  }
+
+  .intro {
+    max-width: 60ch;
+    margin-top: 0.5rem;
+    font-size: 1.125rem;
+  }
+
+  .version {
+    max-width: none;
+    margin-block: clamp(1.25rem, 4vw, 2.25rem);
+    /* Line the first digit up with the text above it. */
+    margin-left: -0.045em;
+    font-family: var(--font-version);
+    font-size: clamp(3rem, 15vw, 9rem);
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  /* The script writes the number, so its parts carry no scoping attribute. */
+  .version :global(.changed) {
+    display: inline-block;
+  }
+
+  main :global(.major) {
+    --kind: var(--teal);
+  }
+
+  main :global(.minor) {
+    --kind: var(--minor);
+  }
+
+  main :global(.patch) {
+    --kind: var(--patch);
+  }
+
+  .version :global(.bumped) {
+    color: var(--kind);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .version :global(.changed) {
+      animation: advance 360ms cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+    }
+
+    /* The numbers that reset to zero follow the one that went up. */
+    .version :global(.changed ~ .changed) {
+      animation-delay: 90ms;
+    }
+  }
+
+  @keyframes advance {
+    from {
+      opacity: 0;
+      transform: translateY(0.4em);
+    }
+  }
+
+  .note,
+  .step {
+    font-size: 1.125rem;
+  }
+
+  .step {
+    color: var(--muted);
+  }
+
+  /* Room for the longest change, so the answers stay in one place. */
+  .change {
+    min-height: 3lh;
+    font-size: 1.375rem;
+    line-height: 1.35;
+  }
+
+  .change :global(code),
+  .result :global(code) {
+    font-family: var(--font-version);
+    font-size: 0.875em;
+    letter-spacing: -0.04em;
+  }
+
+  /* Equal widths with room for a mark, so answering moves nothing. */
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    max-width: 22rem;
+    margin-top: 1rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .choices button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    min-height: 2.75rem;
+    padding-inline: 0.25rem;
+    border: 2px solid var(--kind);
+    background: var(--kind);
+  }
+
+  .choices button:disabled {
+    cursor: default;
+    text-decoration: none;
+  }
+
+  .choices button:disabled:not([data-correct]) {
+    background: transparent;
+    color: var(--kind);
+  }
+
+  /* Neither picked nor correct. */
+  .choices button:disabled:not([data-correct], [data-picked]) {
+    border-color: var(--rule);
+    color: var(--muted);
+  }
+
+  .choices svg {
+    display: none;
+    width: 0.9em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+  }
+
+  .choices [data-correct] .check,
+  .choices [data-picked]:not([data-correct]) .cross {
+    display: block;
+  }
+
+  .outcome {
+    min-height: 12.5rem;
+    margin-top: 1rem;
+  }
+
+  .keys {
+    color: var(--muted);
+  }
+
+  /* No keyboard is likely, so the hint would only be noise. */
+  @media (hover: none) {
+    .keys {
+      display: none;
+    }
+  }
+
+  .result {
+    font-size: 1.125rem;
+  }
+
+  .result :global(strong) {
+    font-weight: 700;
+  }
+
+  [data-next] {
+    min-height: 2.75rem;
+    margin-top: 1rem;
+    scroll-margin-block: 1.5rem;
+  }
+
+  .score {
+    font-size: clamp(1.75rem, 6vw, 2.5rem);
+    line-height: 1.1;
+  }
+
+  .verdict {
+    margin-block: 0.75rem 1.5rem;
+    font-size: 1.1875rem;
+  }
+
+  .actions button {
+    min-height: 2.75rem;
+  }
+
+  .copied {
+    min-height: 1lh;
+    margin-block: 0.75rem;
+  }
+
+  textarea {
+    display: block;
+    width: 100%;
+    max-width: 32rem;
+    margin-bottom: 1.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--muted);
+    border-radius: 0.25rem;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    resize: none;
+  }
+
+  .docs {
+    color: var(--docs);
+  }
+
+  @media (min-width: 48rem) {
+    .change {
+      font-size: 1.625rem;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .change {
+      min-height: 2lh;
+    }
+  }
+</style>

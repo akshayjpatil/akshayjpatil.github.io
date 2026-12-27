@@ -1,0 +1,25 @@
+---
+import { profile } from '../data/profile';
+---
+
+<footer>
+  <ul role="list">
+    {
+      profile.links.map(({ label, url }) => (
+        <li>
+          <a href={url}>{label}</a>
+        </li>
+      ))
+    }
+  </ul>
+</footer>
+
+<style>
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.75rem;
+    padding: 0;
+    list-style: none;
+  }
+</style>
