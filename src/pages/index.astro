@@ -1,0 +1,61 @@
+---
+import { getCollection } from 'astro:content';
+import Articles from '../components/Articles.astro';
+import Highlights from '../components/Highlights.astro';
+import Release from '../components/Release.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import VersionHero from '../components/VersionHero.astro';
+import { profile, resumeSummary } from '../data/profile';
+import Base from '../layouts/Base.astro';
+import { compareVersions, majorOf, releaseKind } from '../lib/versions';
+
+const releases = (await getCollection('releases')).sort((a, b) =>
+  compareVersions(b.data.version, a.data.version),
+);
+
+const versions = releases.map(({ data }) => data.version);
+const currentMajor = majorOf(versions[0], versions);
+const startsOpen = (version: string) =>
+  version === currentMajor || releaseKind(version) === 'minor';
+---
+
+<Base title={profile.name} description={resumeSummary}>
+  <script is:inline slot="head">
+    // A link to an older version stays hidden until the page has been rewound,
+    // so the latest version never flashes. The timer is for when that fails.
+    if (new URLSearchParams(location.search).has('v')) {
+      const { style } = document.documentElement;
+      style.visibility = 'hidden';
+      setTimeout(() => (style.visibility = ''), 2000);
+    }
+  </script>
+  <div class="page">
+    <main>
+      <VersionHero releases={releases} />
+      <Highlights />
+      <section aria-labelledby="changelog">
+        <h2 id="changelog">Changelog</h2>
+        {
+          releases.map((release) => (
+            <Release release={release} open={startsOpen(release.data.version)} />
+          ))
+        }
+      </section>
+      <Articles />
+    </main>
+    <SiteFooter />
+  </div>
+</Base>
+
+<script>
+  import '../scripts/rewind';
+</script>
+
+<style>
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(3rem, 8vw, 5rem);
+    margin-bottom: clamp(3rem, 8vw, 5rem);
+  }
+</style>

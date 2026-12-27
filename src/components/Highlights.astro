@@ -1,0 +1,17 @@
+---
+import { highlights } from '../data/profile';
+---
+
+<section class="columns" aria-labelledby="highlights" data-section>
+  <h2 id="highlights">Highlights</h2>
+  <ul class="plain-list" role="list">
+    {highlights.map(({ since, text }) => <li data-since={since}>{text}</li>)}
+  </ul>
+</section>
+
+<style>
+  li {
+    font-size: 1.1875rem;
+    line-height: 1.45;
+  }
+</style>

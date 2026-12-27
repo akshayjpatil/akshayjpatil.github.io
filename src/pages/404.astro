@@ -1,0 +1,33 @@
+---
+import { profile } from '../data/profile';
+import Base from '../layouts/Base.astro';
+---
+
+<Base title={`Page not found, ${profile.name}`} description="This page does not exist." noindex>
+  <main class="page">
+    <p class="number" aria-hidden="true">v4.0.4</p>
+    <h1>This version was never released.</h1>
+    <p class="home"><a href="/">Go to the latest version</a></p>
+  </main>
+</Base>
+
+<style>
+  .number {
+    font-family: var(--font-version);
+    font-size: clamp(3rem, 15vw, 9rem);
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  h1 {
+    margin-top: 1.5rem;
+    font-size: clamp(1.5rem, 5vw, 2.25rem);
+    letter-spacing: -0.02em;
+  }
+
+  .home {
+    margin-top: 1rem;
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+</style>
