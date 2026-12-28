@@ -31,10 +31,18 @@ h3 {
   text-wrap: balance;
 }
 
+h1 {
+  margin-bottom: 0.5rem;
+  font-size: 2rem;
+}
+
 h2 {
-  font-size: 1.5rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 1.375rem;
+}
+
+h3 {
+  font-size: 1em;
+  line-height: inherit;
 }
 
 p,
@@ -44,14 +52,10 @@ li {
 }
 
 ul {
-  padding-left: 1.2em;
+  padding: 0;
+  list-style: none;
 }
 
-li::marker {
-  color: var(--muted);
-}
-
-img,
 svg {
   display: block;
   max-width: 100%;
@@ -98,26 +102,6 @@ button:hover {
   max-width: 66rem;
   margin-inline: auto;
   padding: clamp(2rem, 6vw, 4.5rem) clamp(1.25rem, 5vw, 3rem);
-}
-
-/* Versions and section headings on the left, what they describe on the right. */
-.columns {
-  display: grid;
-  gap: 0.75rem;
-}
-
-@media (min-width: 48rem) {
-  .columns {
-    grid-template-columns: 14rem minmax(0, 1fr);
-    gap: 2.5rem;
-  }
-}
-
-.plain-list {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0;
-  list-style: none;
 }
 
 .visually-hidden {

@@ -35,11 +35,11 @@ export function readTheme(): Theme {
   const paper = token('--paper');
   const ink = token('--ink');
   const teal = token('--teal');
-  const patch = token('--patch');
-  const docs = token('--docs');
+  const amber = token('--amber');
+  const plum = token('--plum');
   const dark = paper[0] + paper[1] + paper[2] < 1.5;
   // The amber at full brightness, so that fire glows on a pale sky too.
-  const flame = patch.map((v) => (v / Math.max(...patch)) ** (dark ? 1.8 : 1)) as Rgb;
+  const flame = amber.map((v) => (v / Math.max(...amber)) ** (dark ? 1.8 : 1)) as Rgb;
   const [bright, deep] = dark ? [ink, paper] : [paper, ink];
   return {
     dark,
@@ -55,8 +55,8 @@ export function readTheme(): Theme {
       accent: dark ? teal : mix(teal, [0, 0.9, 0.8], 0.35),
     },
     enemy: {
-      light: dark ? docs : mix(docs, bright, 0.3),
-      shadow: dark ? mix(docs, deep, 0.7) : mix(docs, [0, 0, 0], 0.45),
+      light: dark ? plum : mix(plum, bright, 0.3),
+      shadow: dark ? mix(plum, deep, 0.7) : mix(plum, [0, 0, 0], 0.45),
       accent: flame,
     },
   };

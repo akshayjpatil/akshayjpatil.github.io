@@ -2,26 +2,22 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { contributions } from '../../src/data/profile';
 
 const src = fileURLToPath(new URL('../../src', import.meta.url));
-const releasesDir = join(src, 'content', 'releases');
 
 const filesUnder = (dir: string): string[] =>
   readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name));
 
-describe('releases', () => {
-  const files = readdirSync(releasesDir).filter((name) => name.endsWith('.md'));
-
-  it.each(['1.0.0', '1.1.0', '1.2.0', '2.0.0'])('includes %s', (version) => {
-    expect(files).toContain(`${version}.md`);
-  });
-
-  it.each(files)('%s is named after its version', (name) => {
-    const text = readFileSync(join(releasesDir, name), 'utf8');
-    const version = /^version:\s*["'](\d+\.\d+\.\d+)["']\s*$/m.exec(text)?.[1];
-    expect(`${version}.md`).toBe(name);
+describe('contributions', () => {
+  it('are listed newest first, with the year on every merged one', () => {
+    for (const { repo, status, year } of contributions) {
+      if (status === 'Merged') expect(year, repo).toBeDefined();
+    }
+    const years = contributions.flatMap(({ year }) => year ?? []);
+    expect(years).toEqual(years.toSorted((a, b) => b - a));
   });
 });
 

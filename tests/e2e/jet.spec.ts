@@ -107,7 +107,7 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await openPage(page);
     await expect(page.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText(profile.role)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(profile.intro)).toBeInViewport({ ratio: 1 });
   });
 }
 
@@ -152,7 +152,7 @@ test('buttons work in browsers that take focus away when one is pressed', async 
   await expectState(page, 'idle');
 
   await start(page).click();
-  await page.getByRole('combobox', { name: 'Version' }).focus();
+  await page.getByRole('link', { name: 'GitHub', exact: true }).focus();
   await button(page, 'Keep flying').click();
   await expectState(page, 'playing');
 });
@@ -223,9 +223,9 @@ test('keys are left to the page while no game is running', async ({ page }) => {
 test('moving focus away pauses the game and gives the keys back', async ({ page }) => {
   await openPage(page);
   await start(page).click();
-  await page.getByRole('combobox', { name: 'Version' }).focus();
+  await page.getByRole('link', { name: 'GitHub', exact: true }).focus();
   await expectState(page, 'paused');
-  await page.getByRole('link', { name: 'Play: guess the version bump' }).focus();
+  await page.getByRole('link', { name: 'LinkedIn' }).focus();
   expect(await pageKeeps(page, 'ArrowDown')).toBe(true);
   await button(page, 'Keep flying').click();
   await expectState(page, 'playing');
