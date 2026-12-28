@@ -77,6 +77,7 @@ export const contributions: Contribution[] = [
     repo: 'storybookjs/react-inspector',
     pull: 212,
     summary: 'Shows shadow root content under its host element.',
+    year: 2026,
     status: 'Open',
   },
   {
