@@ -1,61 +1,111 @@
 ---
-import { getCollection } from 'astro:content';
-import Articles from '../components/Articles.astro';
-import Highlights from '../components/Highlights.astro';
-import Release from '../components/Release.astro';
-import SiteFooter from '../components/SiteFooter.astro';
-import VersionHero from '../components/VersionHero.astro';
-import { profile, resumeSummary } from '../data/profile';
+import scoreFont from '@fontsource-variable/martian-mono/files/martian-mono-latin-standard-normal.woff2?url';
+import JetGame from '../components/JetGame.astro';
+import { articles, contributions, profile, projects } from '../data/profile';
 import Base from '../layouts/Base.astro';
-import { compareVersions, majorOf, releaseKind } from '../lib/versions';
 
-const releases = (await getCollection('releases')).sort((a, b) =>
-  compareVersions(b.data.version, a.data.version),
-);
-
-const versions = releases.map(({ data }) => data.version);
-const currentMajor = majorOf(versions[0], versions);
-const startsOpen = (version: string) =>
-  version === currentMajor || releaseKind(version) === 'minor';
+const description = `${profile.name}. ${profile.intro} Open source projects, contributions and writing.`;
 ---
 
-<Base title={profile.name} description={resumeSummary}>
-  <script is:inline slot="head">
-    // A link to an older version stays hidden until the page has been rewound,
-    // so the latest version never flashes. The timer is for when that fails.
-    if (new URLSearchParams(location.search).has('v')) {
-      const { style } = document.documentElement;
-      style.visibility = 'hidden';
-      setTimeout(() => (style.visibility = ''), 2000);
-    }
-  </script>
-  <div class="page">
-    <main>
-      <VersionHero releases={releases} />
-      <Highlights />
-      <section aria-labelledby="changelog">
-        <h2 id="changelog">Changelog</h2>
+<Base title={profile.name} description={description}>
+  <link slot="head" rel="preload" href={scoreFont} as="font" type="font/woff2" crossorigin />
+  <JetGame />
+  <main class="page">
+    <header>
+      <h1>{profile.name}</h1>
+      <p>{profile.intro}</p>
+      <ul class="links" role="list">
         {
-          releases.map((release) => (
-            <Release release={release} open={startsOpen(release.data.version)} />
+          profile.links.map(({ label, url }) => (
+            <li>
+              <a href={url}>{label}</a>
+            </li>
           ))
         }
-      </section>
-      <Articles />
-    </main>
-    <SiteFooter />
-  </div>
+      </ul>
+    </header>
+
+    <section aria-labelledby="projects">
+      <h2 id="projects">Projects</h2>
+      <ul class="entries" role="list">
+        {
+          projects.map(({ name, summary, links }) => (
+            <li>
+              <h3>{name}</h3>
+              <p>{summary}</p>
+              <ul class="links" role="list">
+                {links.map(({ label, url }) => (
+                  <li>
+                    <a href={url} aria-label={`${name} on ${label}`}>
+                      {label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section aria-labelledby="contributions">
+      <h2 id="contributions">Contributions</h2>
+      <ul class="entries" role="list">
+        {
+          contributions.map(({ repo, pull, summary, year, status }) => (
+            <li>
+              <a href={`https://github.com/${repo}/pull/${pull}`}>
+                {repo} #{pull}
+              </a>
+              <p>{summary}</p>
+              <p class="muted">{year ? `${year}, ${status.toLowerCase()}` : status}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section aria-labelledby="writing">
+      <h2 id="writing">Writing</h2>
+      <ul class="entries articles" role="list">
+        {
+          articles.map(({ title, url }) => (
+            <li>
+              <a href={url}>{title}</a>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+  </main>
 </Base>
 
-<script>
-  import '../scripts/rewind';
-</script>
-
 <style>
-  main {
+  section {
+    margin-top: clamp(3rem, 8vw, 4.5rem);
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+  }
+
+  header .links {
+    margin-top: 0.75rem;
+  }
+
+  .entries {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: clamp(3rem, 8vw, 5rem);
-    margin-bottom: clamp(3rem, 8vw, 5rem);
+    gap: 1.75rem;
+    margin-top: 1.25rem;
+  }
+
+  .articles {
+    gap: 0.75rem;
+  }
+
+  .muted {
+    color: var(--muted);
   }
 </style>

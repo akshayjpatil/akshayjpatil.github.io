@@ -1,0 +1,247 @@
+---
+import { HULLS } from '../lib/jet';
+---
+
+<script is:inline>
+  // Before the first paint, so that the page does not jump. Without WebGPU or
+  // JavaScript the stage never takes up any room.
+  if (navigator.gpu) document.documentElement.classList.add('webgpu');
+</script>
+
+<section class="stage" aria-label="Fighter jet game" data-jet data-state="idle">
+  <canvas
+    tabindex="-1"
+    role="application"
+    aria-label="Flying. Up and down arrows steer, Escape quits."
+    data-jet-canvas></canvas>
+
+  <div class="layer bar">
+    <p class="score"><span class="visually-hidden">Score</span> <span data-jet-score>0</span></p>
+    <div class="gauges">
+      <span class="hulls" data-left={HULLS} data-jet-hulls>
+        {
+          Array.from({ length: HULLS }, () => (
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 1l2 7 8 7v2.5l-8-2V19l3 2.5V23l-5-1-5 1v-1.5L10 19v-3.5l-8 2V15l8-7z" />
+            </svg>
+          ))
+        }
+      </span>
+      <span class="visually-hidden" data-jet-hulls-text></span>
+      <span data-jet-mach>Mach 0.9</span>
+    </div>
+    <button type="button" class="quiet" data-jet-quit>Quit</button>
+  </div>
+
+  <div class="layer ground">
+    <button type="button" data-jet-start>Start flying</button>
+    <p class="keys">Steer with the arrow keys. The guns fire themselves.</p>
+    <p class="touch">Drag to steer. The guns fire themselves.</p>
+  </div>
+
+  <div class="layer panel paused">
+    <p class="headline">Paused</p>
+    <div class="actions">
+      <button type="button" data-jet-resume>Keep flying</button>
+      <button type="button" class="quiet" data-jet-leave>Quit</button>
+    </div>
+  </div>
+
+  <div class="layer panel over">
+    <p class="headline" data-jet-final></p>
+    <p data-jet-best></p>
+    <div class="actions">
+      <button type="button" data-jet-again>Fly again</button>
+      <button type="button" class="quiet" data-jet-leave>Quit</button>
+    </div>
+  </div>
+
+  <p class="visually-hidden" aria-live="polite" data-jet-news></p>
+</section>
+
+<script>
+  import '../scripts/jet';
+</script>
+
+<style>
+  .stage {
+    display: none;
+    position: relative;
+    height: clamp(14rem, 42svh, 26rem);
+    overflow: hidden;
+    /* Close to the drawn sky, which fades in over it. */
+    background: linear-gradient(
+      color-mix(in srgb, var(--paper), var(--teal) 30%),
+      var(--paper) 85%
+    );
+  }
+
+  :global(html.webgpu) .stage {
+    display: block;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* The gauges show that the game has the keys. Without focus it pauses. */
+  canvas:focus-visible {
+    outline: none;
+  }
+
+  [data-ready] canvas {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    canvas {
+      transition: opacity 500ms ease-out;
+    }
+  }
+
+  /* Only a flight in progress may keep a drag from scrolling the page. */
+  [data-state='playing'] canvas {
+    touch-action: none;
+  }
+
+  .stage[data-state='playing'] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* Lines up with the text column below. */
+  .layer {
+    display: none;
+    position: absolute;
+    inset-inline: 0;
+    max-width: 66rem;
+    margin-inline: auto;
+    padding-inline: clamp(1.25rem, 5vw, 3rem);
+  }
+
+  .bar {
+    top: 0.75rem;
+    align-items: center;
+    gap: 1.25rem;
+    font-family: var(--font-score);
+    font-size: 0.875rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+
+  .bar button {
+    margin-left: auto;
+    font-family: var(--font-text);
+    font-size: 1rem;
+    pointer-events: auto;
+  }
+
+  .score {
+    min-width: 3.5em;
+    font-size: 1.375rem;
+    font-weight: 700;
+  }
+
+  .gauges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+  }
+
+  .hulls {
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .hulls svg {
+    width: 1.125rem;
+    fill: currentColor;
+  }
+
+  .hulls[data-left='2'] svg:nth-child(n + 3),
+  .hulls[data-left='1'] svg:nth-child(n + 2),
+  .hulls[data-left='0'] svg {
+    opacity: 0.2;
+  }
+
+  .quiet {
+    background: color-mix(in srgb, var(--paper) 82%, transparent);
+    color: var(--ink);
+  }
+
+  .ground {
+    bottom: 0.75rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+  }
+
+  .touch {
+    display: none;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    .keys {
+      display: none;
+    }
+
+    .touch {
+      display: block;
+    }
+  }
+
+  .panel {
+    inset-block: 0;
+    max-width: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    background: color-mix(in srgb, var(--paper) 80%, transparent);
+    text-align: center;
+  }
+
+  .headline {
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .actions {
+    display: flex;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+  }
+
+  [data-state='idle'] .ground,
+  [data-state='playing'] .bar,
+  [data-state='paused'] .paused,
+  [data-state='over'] .over {
+    display: flex;
+  }
+
+  .stage[data-state='gone'] {
+    height: auto;
+    padding: 1rem clamp(1.25rem, 5vw, 3rem);
+    background: none;
+  }
+
+  [data-state='gone'] canvas {
+    display: none;
+  }
+
+  @media print {
+    :global(html.webgpu) .stage {
+      display: none;
+    }
+  }
+</style>

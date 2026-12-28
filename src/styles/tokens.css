@@ -4,16 +4,15 @@
   --paper: #f6fafa;
   --ink: #0e2a47;
   --muted: #48607a;
-  --rule: #c9dadf;
-  --teal: #0f766e; /* accent, and major releases */
-  --minor: #1d4ed8;
-  --patch: #8a4b08;
-  --docs: #7a2e6e;
+  --teal: #0f766e;
+  /* Only the jet game uses these two. */
+  --amber: #8a4b08;
+  --plum: #7a2e6e;
 
   --font-text: 'Schibsted Grotesk Variable', system-ui, sans-serif;
-  --font-version: 'Martian Mono Variable', ui-monospace, monospace;
+  --font-score: 'Martian Mono Variable', ui-monospace, monospace;
 
-  --measure: 70ch;
+  --measure: 38rem;
 }
 
 /* Screens only, so printing from dark mode still gives dark text on white. */
@@ -24,11 +23,9 @@
     --paper: #0b2239;
     --ink: #e7f0f3;
     --muted: #a9becb;
-    --rule: #2a4660;
     --teal: #5fd0c3;
-    --minor: #9dbbff;
-    --patch: #f2b86b;
-    --docs: #e8a6db;
+    --amber: #f2b86b;
+    --plum: #e8a6db;
   }
 }
 
