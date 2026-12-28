@@ -241,7 +241,8 @@ struct Out {
     }
     // Exhaust, from the nozzle at uv.x = 1 to the tip at -1.
     case 2: {
-      let along = (1.0 - uv.x) * 0.5;
+      // Clamped, as pow() is undefined below 0 and edge pixels can fall outside.
+      let along = clamp((1.0 - uv.x) * 0.5, 0.0, 1.0);
       let wide = mix(0.8, 0.05, pow(along, 0.8));
       let across = abs(uv.y) / wide;
       let ripple = 0.75 + 0.25 * cos(along * 26.0 - frame.time * 40.0);

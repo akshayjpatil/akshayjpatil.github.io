@@ -27,6 +27,7 @@ import { HULLS } from '../lib/jet';
           ))
         }
       </span>
+      <span class="visually-hidden" data-jet-hulls-text></span>
       <span data-jet-mach>Mach 0.9</span>
     </div>
     <button type="button" class="quiet" data-jet-quit>Quit</button>
@@ -55,7 +56,6 @@ import { HULLS } from '../lib/jet';
     </div>
   </div>
 
-  <p class="gone">The jet game lost the graphics card. Reload the page to fly again.</p>
   <p class="visually-hidden" aria-live="polite" data-jet-news></p>
 </section>
 
@@ -109,6 +109,11 @@ import { HULLS } from '../lib/jet';
   /* Only a flight in progress may keep a drag from scrolling the page. */
   [data-state='playing'] canvas {
     touch-action: none;
+  }
+
+  .stage[data-state='playing'] {
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   /* Lines up with the text column below. */
@@ -224,10 +229,6 @@ import { HULLS } from '../lib/jet';
     display: flex;
   }
 
-  .gone {
-    display: none;
-  }
-
   .stage[data-state='gone'] {
     height: auto;
     padding: 1rem clamp(1.25rem, 5vw, 3rem);
@@ -236,10 +237,6 @@ import { HULLS } from '../lib/jet';
 
   [data-state='gone'] canvas {
     display: none;
-  }
-
-  [data-state='gone'] .gone {
-    display: block;
   }
 
   @media print {

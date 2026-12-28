@@ -25,6 +25,11 @@ const MAX_JETS = 48;
 const MAX_SPRITES = 1400;
 const FRAME_FLOATS = 24;
 const SAMPLES = 4;
+const MAX_PIXELS = 2_000_000;
+
+/** How finely to draw. Large or dense screens are held back to save power. */
+export const drawnRatio = (cssWidth: number, cssHeight: number, pixelRatio: number) =>
+  Math.min(pixelRatio, 2, Math.sqrt(MAX_PIXELS / (cssWidth * cssHeight)));
 
 /** Instances to draw, collected in one array that is reused for every frame. */
 class Batch {
@@ -210,7 +215,7 @@ async function build(canvas: HTMLCanvasElement, device: GPUDevice, slow: boolean
 
     resize(cssWidth, cssHeight, pixelRatio) {
       // Software rendering cannot keep up with a dense screen.
-      const ratio = slow ? 1 : Math.min(pixelRatio, 2);
+      const ratio = drawnRatio(cssWidth, cssHeight, slow ? 1 : pixelRatio);
       const limit = device.limits.maxTextureDimension2D;
       const width = Math.max(1, Math.min(limit, Math.round(cssWidth * ratio)));
       const height = Math.max(1, Math.min(limit, Math.round(cssHeight * ratio)));

@@ -14,13 +14,36 @@ const STEER: Record<string, 1 | -1> = {
 const DRAG_GAIN = 1.35;
 /** Leaves the explosion to be seen before the score covers it. */
 const CRASH_SECONDS = 1.1;
+/** The idle scene comes to rest after this long, slowing down over the last part (WCAG 2.2.2). */
+const IDLE_MS = 5000;
+const IDLE_SLOWING_MS = 1500;
+/** A GPU that is lost this many times within the period is not worth asking for again. */
+const MAX_LOSSES = 3;
+const LOSS_PERIOD_MS = 60_000;
+
+/** Resolves at once, or as soon as the visitor comes back to this tab. */
+const whenVisible = () =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', check);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', check);
+    check();
+  });
 
 /** Runs the stage. Rejects when WebGPU cannot be used here. */
 export async function openStage(stage: HTMLElement, onLost: () => void) {
   const find = <T extends HTMLElement>(name: string) =>
     stage.querySelector<T>(`[data-jet-${name}]`)!;
   const canvas = find<HTMLCanvasElement>('canvas');
-  const hud = { score: find('score'), mach: find('mach'), hulls: find('hulls') };
+  const hud = {
+    score: find('score'),
+    mach: find('mach'),
+    hulls: find('hulls'),
+    hullsText: find('hulls-text'),
+  };
   const quitButton = find<HTMLButtonElement>('quit');
   const startButton = find<HTMLButtonElement>('start');
   const againButton = find<HTMLButtonElement>('again');
@@ -44,6 +67,9 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   let last = 0;
   let recovering = false;
   let closed = false;
+  /** When the idle scene comes to rest. Set by its first frame. */
+  let restAt: number | null = null;
+  const losses: number[] = [];
   const held = new Set<string>();
   let drag: { pointer: number; fromY: number; fromHeight: number; to: number } | null = null;
 
@@ -62,11 +88,14 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     if (element.textContent !== text) element.textContent = text;
   };
 
+  const hullsLeft = (hulls: number) => `${hulls} ${hulls === 1 ? 'hull' : 'hulls'} left`;
+
   function showHud() {
     if (!game) return;
     setText(hud.score, numbers.format(scoreOf(game)));
     setText(hud.mach, `Mach ${(speedAt(game.time) * 0.9).toFixed(1)}`);
     hud.hulls.dataset.left = String(game.hulls);
+    setText(hud.hullsText, hullsLeft(game.hulls));
   }
 
   const draw = () => {
@@ -79,19 +108,26 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     inView &&
     !document.hidden &&
     (state === 'playing' ||
-      (state === 'idle' && !calm.matches) ||
+      (state === 'idle' && !calm.matches && (restAt === null || performance.now() < restAt)) ||
       (state === 'over' && scene.effects.busy));
 
   function tick(now: number) {
     frame = 0;
     if (!shouldRun()) return;
-    const dt = Math.min((now - last) / 1000, 0.05);
+    let dt = Math.min((now - last) / 1000, 0.05);
     last = now;
+    if (state === 'idle') {
+      restAt ??= now + IDLE_MS;
+      dt *= Math.min(1, Math.max(0, (restAt - now) / IDLE_SLOWING_MS));
+    }
     const events =
       state === 'playing' && game && !game.over
         ? advance(game, { steer: steer(), dragTo: drag?.to }, dt, Math.random)
         : [];
     scene.advance(dt, game, events);
+    for (const event of events) {
+      if (event.type === 'hurt' && event.hulls) news.textContent = `Hit. ${hullsLeft(event.hulls)}.`;
+    }
     draw();
     showHud();
     if (state === 'playing' && game?.over) {
@@ -113,7 +149,8 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     drag = null;
   }
 
-  function start() {
+  function start(scroll = true) {
+    if (closed) return;
     letGo();
     game = newGame(width);
     sinceCrash = 0;
@@ -121,7 +158,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     news.textContent = '';
     canvas.focus({ preventScroll: true });
     setState('playing');
-    stage.scrollIntoView({ block: 'nearest' });
+    if (scroll) stage.scrollIntoView({ block: 'nearest' });
     showHud();
     run();
   }
@@ -142,7 +179,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   }
 
   function pause() {
-    if (state !== 'playing' || !game) return;
+    if (closed || state !== 'playing' || !game) return;
     if (game.over) return finish(game);
     letGo();
     setState('paused');
@@ -150,7 +187,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   }
 
   function resume() {
-    if (state !== 'paused') return;
+    if (closed || state !== 'paused') return;
     letGo();
     canvas.focus({ preventScroll: true });
     setState('playing');
@@ -160,10 +197,11 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   }
 
   function quit() {
-    if (state === 'idle') return;
+    if (closed || state === 'idle') return;
     const hadFocus = stage.contains(document.activeElement);
     letGo();
     game = null;
+    restAt = null;
     scene.rest();
     setState('idle');
     news.textContent = '';
@@ -174,15 +212,20 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     run();
   }
 
-  startButton.addEventListener('click', start);
-  againButton.addEventListener('click', start);
+  // Safari takes focus off the game when a button is pressed, which would pause
+  // it and hide the button before the click arrives.
+  stage.addEventListener('mousedown', (event) => {
+    if ((event.target as Element).closest('button')) event.preventDefault();
+  });
+  startButton.addEventListener('click', () => start());
+  againButton.addEventListener('click', () => start());
   resumeButton.addEventListener('click', resume);
   for (const button of [quitButton, ...stage.querySelectorAll('[data-jet-leave]')]) {
     button.addEventListener('click', quit);
   }
 
   stage.addEventListener('keydown', (event) => {
-    if (state === 'idle' || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (closed || state === 'idle' || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       return quit();
@@ -240,8 +283,10 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     { threshold: [0, 0.5] },
   ).observe(stage);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pause();
-    else run();
+    if (document.hidden) return pause();
+    // Some browsers drop the picture of a hidden tab.
+    draw();
+    run();
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     scene.theme = readTheme();
@@ -253,12 +298,18 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     run();
   });
 
-  /** Some drivers drop the GPU now and then. Ask for it back once each time. */
+  /** Some drivers drop the GPU now and then. Ask for it back, but not for ever. */
   function watch() {
     void renderer.lost.then(async () => {
       recovering = true;
       pause();
+      const now = performance.now();
+      losses.push(now);
       try {
+        if (losses.filter((at) => now - at < LOSS_PERIOD_MS).length >= MAX_LOSSES) {
+          throw new Error('The GPU keeps getting lost');
+        }
+        await whenVisible();
         renderer = await createRenderer(canvas);
         recovering = false;
         fit();
@@ -277,4 +328,5 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   fit();
   stage.dataset.ready = '';
   run();
+  return { start };
 }

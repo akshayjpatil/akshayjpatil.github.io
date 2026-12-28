@@ -62,12 +62,12 @@ async function coloursShown(page: Page) {
 }
 
 /** Waits until half a second goes by without a frame being drawn. */
-async function expectStill(page: Page) {
+async function expectStill(page: Page, timeout = 10_000) {
   await expect(async () => {
     const before = await frames(page);
     await page.waitForTimeout(500);
     expect(await frames(page)).toBe(before);
-  }).toPass({ timeout: 10_000 });
+  }).toPass({ timeout });
 }
 
 async function openPage(page: Page) {
@@ -136,7 +136,28 @@ test('the Quit button ends the game', async ({ page }) => {
   await expectState(page, 'idle');
 });
 
-test('a click before the game has loaded still starts it', async ({ page }) => {
+test('buttons work in browsers that take focus away when one is pressed', async ({ page }) => {
+  // As Safari does.
+  await page.addInitScript(() => {
+    addEventListener('mousedown', (event) => {
+      const pressed = (event.target as Element).closest('button');
+      if (pressed && !event.defaultPrevented) (document.activeElement as HTMLElement).blur();
+    });
+  });
+  await openPage(page);
+  await start(page).click();
+  await expectState(page, 'playing');
+  await button(page, 'Quit').click();
+  await expectState(page, 'idle');
+
+  await start(page).click();
+  await page.getByRole('combobox', { name: 'Version' }).focus();
+  await button(page, 'Keep flying').click();
+  await expectState(page, 'playing');
+});
+
+/** Opens the page with the game's code held back until `release` is called. */
+async function openPageSlowly(page: Page) {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(/\/_astro\/play\.[^/]+\.js$/, async (route) => {
@@ -146,8 +167,45 @@ test('a click before the game has loaded still starts it', async ({ page }) => {
   await page.goto('/');
   await start(page).click();
   await expect(button(page, 'Loading…')).toBeVisible();
+  return release;
+}
+
+test('a click before the game has loaded still starts it', async ({ page }) => {
+  const release = await openPageSlowly(page);
   release();
   await expectState(page, 'playing');
+});
+
+test('an early click is forgotten once the visitor has scrolled on', async ({ page }) => {
+  const release = await openPageSlowly(page);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  const before = await scrollTop(page);
+  release();
+  await expect(stage(page)).toHaveAttribute('data-ready', '');
+  await expect(start(page)).toBeAttached();
+  await expectState(page, 'idle');
+  expect(await scrollTop(page)).toBe(before);
+});
+
+test('an early click is forgotten when loading takes too long', async ({ page }) => {
+  const release = await openPageSlowly(page);
+  await page.waitForTimeout(5100);
+  release();
+  await expect(start(page)).toBeVisible();
+  await expect(stage(page)).toHaveAttribute('data-ready', '');
+  await expectState(page, 'idle');
+});
+
+test('an early click gets an answer when the game cannot load', async ({ page }) => {
+  await page.route(/\/_astro\/play\.[^/]+\.js$/, (route) => route.abort());
+  // Hold back the automatic load, so that the click comes first.
+  await page.addInitScript(() => Object.assign(window, { requestIdleCallback: () => 0 }));
+  await page.goto('/');
+  await start(page).click();
+  const line = stage(page).getByText('The jet game could not load.');
+  await expect(line).toBeVisible();
+  await expect(line).toHaveAttribute('aria-live', 'polite');
+  await expect(stage(page).getByRole('button')).toHaveCount(0);
 });
 
 test('keys are left to the page while no game is running', async ({ page }) => {
@@ -181,13 +239,23 @@ test('scrolling away pauses the game and stops drawing', async ({ page }) => {
   await expectStill(page);
 });
 
-test('the idle scene stops being drawn out of view and carries on after', async ({ page }) => {
+test('the idle scene stops being drawn out of view', async ({ page }) => {
   await openPage(page);
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-  await expectStill(page);
+  // Sooner than it would come to rest by itself.
+  await expectStill(page, 3000);
+});
+
+test('the idle scene comes to rest by itself and stays in view', async ({ page }) => {
+  await openPage(page);
   const before = await frames(page);
-  await page.evaluate(() => scrollTo(0, 0));
-  await expect.poll(() => frames(page)).toBeGreaterThan(before);
+  await page.waitForTimeout(1000);
+  expect(await frames(page)).toBeGreaterThan(before);
+  await page.waitForTimeout(5000);
+  await expectStill(page);
+  expect(await coloursShown(page)).toBeGreaterThan(400);
+  await start(page).click();
+  await expect(page.locator('[data-jet-score]')).not.toHaveText('0');
 });
 
 test('the idle scene is still when motion is unwelcome', async ({ page }) => {
@@ -254,21 +322,39 @@ test('losing all three hulls ends the game, and "Fly again" starts another', asy
   await button(page, 'Fly again').click();
   await expectState(page, 'playing');
   await expect(page.locator('[data-jet-hulls]')).toHaveAttribute('data-left', '3');
+  await expect(stage(page).getByText('3 hulls left')).toBeAttached();
 });
 
-test('a lost graphics device pauses the game and is replaced', async ({ page }) => {
+/** Lets a test take the graphics device away. `devices` counts those asked for so far. */
+async function openPageWithFragileGpu(page: Page) {
   await page.addInitScript(() => {
     const lost: ((info: { reason: string }) => void)[] = [];
-    Object.assign(window, { loseDevice: () => lost.at(-1)!({ reason: 'unknown' }) });
+    Object.assign(window, {
+      devices: () => lost.length,
+      loseDevice: () => lost.at(-1)!({ reason: 'unknown' }),
+    });
     Object.defineProperty(GPUDevice.prototype, 'lost', {
       get: () => new Promise((resolve) => lost.push(resolve)),
     });
   });
   await openPage(page);
+  type Fragile = { devices: () => number; loseDevice: () => void };
+  return {
+    devices: () => page.evaluate(() => (window as unknown as Fragile).devices()),
+    lose: () => page.evaluate(() => (window as unknown as Fragile).loseDevice()),
+  };
+}
+
+async function expectGone(page: Page) {
+  await expect(stage(page).getByText('Reload the page to fly again.')).toBeVisible();
+  await expect(stage(page).getByRole('button')).toHaveCount(0);
+  expect((await stage(page).boundingBox())!.height).toBeLessThan(100);
+}
+
+test('a lost graphics device pauses the game and is replaced', async ({ page }) => {
+  const { lose } = await openPageWithFragileGpu(page);
   await start(page).click();
   await expectState(page, 'playing');
-  const lose = () =>
-    page.evaluate(() => (window as unknown as { loseDevice: () => void }).loseDevice());
   await lose();
   await expectState(page, 'paused');
   await button(page, 'Keep flying').click();
@@ -278,9 +364,39 @@ test('a lost graphics device pauses the game and is replaced', async ({ page }) 
   // When there is no device to go back to, one line takes the place of the stage.
   await page.evaluate(() => (GPU.prototype.requestAdapter = async () => null));
   await lose();
-  await expect(stage(page).getByText('Reload the page to fly again.')).toBeVisible();
-  await expect(stage(page).getByRole('button')).toHaveCount(0);
-  expect((await stage(page).boundingBox())!.height).toBeLessThan(100);
+  await expectGone(page);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await expectState(page, 'gone');
+});
+
+test('a graphics device that keeps getting lost is given up', async ({ page }) => {
+  const { devices, lose } = await openPageWithFragileGpu(page);
+  await start(page).click();
+  for (const count of [2, 3]) {
+    await lose();
+    await expect.poll(devices).toBe(count);
+  }
+  await lose();
+  await expectGone(page);
+  expect(await devices()).toBe(3);
+});
+
+test('a hidden page waits to be seen before it asks for a new device', async ({ page }) => {
+  const { devices, lose } = await openPageWithFragileGpu(page);
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { value, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await setHidden(true);
+  await lose();
+  await page.waitForTimeout(500);
+  expect(await devices()).toBe(1);
+  await setHidden(false);
+  await expect.poll(devices).toBe(2);
+  const before = await frames(page);
+  await expect.poll(() => frames(page)).toBeGreaterThan(before);
 });
 
 test('nothing overflows at 320px, idle or in play', async ({ page }) => {
