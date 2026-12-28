@@ -1,7 +1,6 @@
 ---
 import type { CollectionEntry } from 'astro:content';
 import { profile } from '../data/profile';
-import { majorOf } from '../lib/versions';
 
 interface Props {
   /** Newest first. */
@@ -10,28 +9,21 @@ interface Props {
 
 const { releases } = Astro.props;
 const versions = releases.map(({ data }) => data.version);
-
-// Who he was at each version, taken from the major release current at the time.
-const states = versions.map((version) => {
-  const major = majorOf(version, versions);
-  const { roleThen, placeThen } = releases.find(({ data }) => data.version === major)!.data;
-  return { version, roleThen, placeThen };
-});
-const latest = states[0];
+const latest = versions[0];
 ---
 
 <header>
   <h1>{profile.name}</h1>
-  <p class="role" data-role>{latest.roleThen}</p>
-  <p class="place" data-place>{latest.placeThen}</p>
+  <p class="role">{profile.role}</p>
+  <p class="place">{profile.place}</p>
 
   <div class="current">
     <div class="version">
-      <span class="static">v{latest.version}</span>
+      <span class="static">v{latest}</span>
       <select class="needs-js" aria-label="Version" autocomplete="off" data-version-picker>
         {
-          states.map(({ version, roleThen, placeThen }) => (
-            <option value={version} data-role-then={roleThen} data-place-then={placeThen}>
+          releases.map(({ data: { version, title } }) => (
+            <option value={version} data-title={title}>
               v{version}
             </option>
           ))
@@ -47,8 +39,7 @@ const latest = states[0];
     </div>
   </div>
 
-  <p class="hint needs-js">Pick an older version to rewind my career.</p>
-  <p class="stable"><a href="/resume/">Stable release</a> <span>One-page résumé</span></p>
+  <p class="hint needs-js">Pick an older version to rewind my projects.</p>
   <p class="play"><a href="/play/">Play: guess the version bump</a></p>
   <p class="visually-hidden" role="status" data-announcement></p>
 </header>
@@ -150,7 +141,6 @@ const latest = states[0];
   }
 
   .hint,
-  .stable,
   .play {
     font-size: 1.125rem;
   }
@@ -177,24 +167,12 @@ const latest = states[0];
     visibility: hidden;
   }
 
-  .stable {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: 0.75rem;
-    margin-top: 0.5rem;
-  }
-
   .play {
     margin-top: 0.5rem;
   }
 
-  .stable a,
   .play a {
     font-weight: 600;
-  }
-
-  .stable span {
-    color: var(--muted);
   }
 
   :global(html:not([data-ready])) .needs-js,

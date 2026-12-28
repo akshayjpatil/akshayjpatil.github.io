@@ -34,13 +34,3 @@ export function resolveVersion(requested: string | null, available: string[]): s
 export function isVisibleAt(since: string, current: string): boolean {
   return compareVersions(since, current) <= 0;
 }
-
-/** The highest major release at or below `v`. */
-export function majorOf(v: string, available: string[]): string {
-  const major = available
-    .filter((other) => releaseKind(other) === 'major' && isVisibleAt(other, v))
-    .sort(compareVersions)
-    .at(-1);
-  if (major === undefined) throw new Error(`No major release at or below ${v}`);
-  return major;
-}

@@ -16,7 +16,7 @@ interface Props {
 
 const { title, description, noindex = false } = Astro.props;
 const url = new URL(Astro.url.pathname, Astro.site);
-const cardAlt = `${profile.name}'s portfolio, written as a software changelog`;
+const cardAlt = `${profile.name}'s open source projects, written as a software changelog`;
 const card = new URL('/og.png', Astro.site);
 ---
 

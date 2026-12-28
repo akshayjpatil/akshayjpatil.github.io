@@ -5,15 +5,12 @@ import { releaseKind } from '../lib/versions';
 
 interface Props {
   release: CollectionEntry<'releases'>;
-  /** Whether "What changed" starts expanded. */
-  open: boolean;
 }
 
-const { release, open } = Astro.props;
-const { version, when, title, organization, location, summary, links, image } = release.data;
+const { release } = Astro.props;
+const { version, when, title, summary, links, image } = release.data;
 const kind = releaseKind(version);
 const label = { major: 'Major', minor: 'Minor', patch: 'Patch' }[kind];
-const where = [organization, location].filter(Boolean).join(', ');
 const hasBody = Boolean(release.body?.trim());
 const { Content } = await render(release);
 ---
@@ -25,12 +22,11 @@ const { Content } = await render(release);
   </div>
   <div class="entry">
     <h3>{title}</h3>
-    {where && <p>{where}</p>}
     <p class="when">{when}</p>
     <p class="summary">{summary}</p>
     {
       (hasBody || image) && (
-        <details open={open}>
+        <details open>
           <summary>What changed</summary>
           <div class="body">
             {hasBody && <Content />}
@@ -65,7 +61,7 @@ const { Content } = await render(release);
     padding-block: 2.25rem;
   }
 
-  /* A line under each major closes the era that it started. */
+  /* A line under each major closes the group above the next one. */
   .major:not(:last-child) {
     border-bottom: 1px solid var(--rule);
   }

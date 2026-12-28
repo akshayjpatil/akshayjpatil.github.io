@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { profile } from '../src/data/profile.ts';
-import { compareVersions, majorOf } from '../src/lib/versions.ts';
+import { compareVersions } from '../src/lib/versions.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(`../${relative}`, import.meta.url));
 const releases = path('src/content/releases');
@@ -12,8 +12,6 @@ const versions = readdirSync(releases)
   .map((name) => name.replace(/\.md$/, ''))
   .sort(compareVersions);
 const latest = versions.at(-1)!;
-const major = readFileSync(`${releases}/${majorOf(latest, versions)}.md`, 'utf8');
-const role = /^roleThen:\s*["']?(.+?)["']?\s*$/m.exec(major)![1];
 
 const font = (file: string) =>
   `url(data:font/woff2;base64,${readFileSync(path(`node_modules/@fontsource-variable/${file}`), 'base64')})`;
@@ -31,7 +29,7 @@ await page.setContent(`
     .role { margin-top: 12px; font-size: 40px }
     .version { margin-left: -0.03em; color: var(--teal); font: 700 230px/1 var(--font-version) }
   </style>
-  <div><p class="name">${profile.name}</p><p class="role">${role}</p></div>
+  <div><p class="name">${profile.name}</p><p class="role">${profile.role}</p></div>
   <p class="version">v${latest}</p>
 `);
 await page.evaluate(() => document.fonts.ready);

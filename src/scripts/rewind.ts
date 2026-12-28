@@ -1,12 +1,10 @@
-import { isVisibleAt, majorOf, resolveVersion } from '../lib/versions';
+import { isVisibleAt, resolveVersion } from '../lib/versions';
 
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
 const picker = find<HTMLSelectElement>('[data-version-picker]');
 const backToLatest = find<HTMLButtonElement>('[data-back-to-latest]');
 const latestLabel = find('[data-latest-label]');
-const role = find('[data-role]');
-const place = find('[data-place]');
 const announcement = find('[data-announcement]');
 
 const versions = [...picker.options].map((option) => option.value);
@@ -18,10 +16,6 @@ const versionInUrl = () =>
 /** Makes the page look the way it did at `version`. */
 function show(version: string) {
   picker.value = version;
-  const { roleThen, placeThen } = picker.selectedOptions[0].dataset;
-  role.textContent = roleThen!;
-  place.textContent = placeThen!;
-
   for (const element of document.querySelectorAll<HTMLElement>('[data-since]')) {
     element.hidden = !isVisibleAt(element.dataset.since!, version);
   }
@@ -30,16 +24,10 @@ function show(version: string) {
   }
   backToLatest.hidden = version === latest;
   latestLabel.hidden = version !== latest;
-
-  // Whatever else the visitor has opened stays open.
-  const major = majorOf(version, versions);
-  document
-    .querySelector(`[data-release][data-since="${major}"] details`)
-    ?.setAttribute('open', '');
 }
 
 function announce(version: string) {
-  announcement.textContent = `Showing v${version}, ${role.textContent}`;
+  announcement.textContent = `Showing v${version}, ${picker.selectedOptions[0].dataset.title}`;
 }
 
 /** `replace` updates the current history entry instead of adding one. */

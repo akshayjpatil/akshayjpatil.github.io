@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   compareVersions,
   isVisibleAt,
-  majorOf,
   releaseKind,
   resolveVersion,
 } from '../../src/lib/versions';
@@ -47,12 +46,5 @@ describe('isVisibleAt', () => {
     expect(isVisibleAt('4.0.0', '3.0.0')).toBe(false);
     expect(isVisibleAt('3.0.0', '3.0.0')).toBe(true);
     expect(isVisibleAt('3.0.0', '4.2.0')).toBe(true);
-  });
-});
-
-describe('majorOf', () => {
-  it('finds the major release a version belongs to', () => {
-    expect(majorOf('4.2.0', all)).toBe('4.0.0');
-    expect(majorOf('3.0.0', all)).toBe('3.0.0');
   });
 });

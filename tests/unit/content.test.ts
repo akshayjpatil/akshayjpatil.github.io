@@ -14,7 +14,7 @@ const filesUnder = (dir: string): string[] =>
 describe('releases', () => {
   const files = readdirSync(releasesDir).filter((name) => name.endsWith('.md'));
 
-  it.each(['1.0.0', '2.0.0', '3.0.0', '4.0.0', '4.1.0', '4.2.0'])('includes %s', (version) => {
+  it.each(['1.0.0', '1.1.0', '1.2.0', '2.0.0'])('includes %s', (version) => {
     expect(files).toContain(`${version}.md`);
   });
 

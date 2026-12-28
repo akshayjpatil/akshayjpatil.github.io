@@ -1,6 +1,6 @@
 # akshayjpatil.github.io
 
-My portfolio, written as a software changelog: jobs are major releases, open source projects are minor releases and hobbies are patches. It is a static site built with [Astro](https://astro.build) and hosted on GitHub Pages at <https://akshayjpatil.github.io>.
+My open source projects, written as a software changelog: projects are major or minor releases and hobbies are patches. It is a static site built with [Astro](https://astro.build) and hosted on GitHub Pages at <https://akshayjpatil.github.io>.
 
 ## Run it locally
 
@@ -22,19 +22,19 @@ Other commands:
 | `npm run test:e2e` | Run the browser tests |
 | `npm run og` | Redraw `public/og.png`, the link preview image |
 
-## Add a job, project or hobby
+## Add a project or hobby
 
-Add one Markdown file to `src/content/releases/`, named after its version, such as `4.3.0.md`. The version number says what it is:
+Add one Markdown file to `src/content/releases/`, named after its version, such as `2.1.0.md`. The version number says what it is:
 
 | Entry | Version | Example |
 | --- | --- | --- |
-| Job or degree | Major | `5.0.0.md` |
-| Open source project | Minor | `4.3.0.md` |
-| Hobby | Patch | `4.2.1.md` |
+| Project that starts a new line of work | Major | `3.0.0.md` |
+| Other open source project | Minor | `2.1.0.md` |
+| Hobby | Patch | `2.0.1.md` |
 
 ```markdown
 ---
-version: "4.3.0"
+version: "2.1.0"
 when: "Month and year"
 title: "Project name"
 summary: "One sentence about it."
@@ -46,7 +46,7 @@ links:
 - One detail per bullet.
 ```
 
-Optional fields are `organization`, `location`, `links` and `image` (`src` and `alt`). A major release must also set `roleThen` and `placeThen`, which the header shows for that version.
+`links` and `image` (`src` and `alt`) are optional.
 
 Put an entry's image in `src/assets/` and refer to it from the entry as `../../assets/name.png`:
 
@@ -56,11 +56,9 @@ image:
   alt: "What the image shows"
 ```
 
-The preview image shows the latest version and role, so run `npm run og` after adding an entry.
+The preview image shows the latest version, so run `npm run og` after adding an entry. After a new major release, also redraw the number in `public/favicon.svg`; a test fails until you do.
 
-Jobs, projects, skills and education also appear on the one-page résumé at `/resume/`. Hobbies do not. A test fails if the résumé no longer prints on one page.
-
-Highlights, articles, skills and education are in `src/data/profile.ts`. The changes in the game at `/play/` are in `src/data/bumps.ts`.
+The name, role, city, footer links and articles are in `src/data/profile.ts`. The changes in the game at `/play/` are in `src/data/bumps.ts`.
 
 The fighter jet game at the top of the home page is drawn with WebGPU and appears only in browsers that have it: its rules are in `src/lib/jet.ts` and its drawing code is in `src/jet/`.
 

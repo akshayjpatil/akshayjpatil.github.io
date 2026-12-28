@@ -1,26 +1,23 @@
 ---
 import { getCollection } from 'astro:content';
 import Articles from '../components/Articles.astro';
-import Highlights from '../components/Highlights.astro';
 import JetGame from '../components/JetGame.astro';
 import Release from '../components/Release.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import VersionHero from '../components/VersionHero.astro';
-import { profile, resumeSummary } from '../data/profile';
+import { profile } from '../data/profile';
 import Base from '../layouts/Base.astro';
-import { compareVersions, majorOf, releaseKind } from '../lib/versions';
+import { compareVersions } from '../lib/versions';
 
 const releases = (await getCollection('releases')).sort((a, b) =>
   compareVersions(b.data.version, a.data.version),
 );
 
-const versions = releases.map(({ data }) => data.version);
-const currentMajor = majorOf(versions[0], versions);
-const startsOpen = (version: string) =>
-  version === currentMajor || releaseKind(version) === 'minor';
+const projects = new Intl.ListFormat('en').format(releases.map(({ data }) => data.title));
+const description = `${profile.name}'s open source work, written as a software changelog: ${projects}.`;
 ---
 
-<Base title={profile.name} description={resumeSummary}>
+<Base title={profile.name} description={description}>
   <script is:inline slot="head">
     // A link to an older version stays hidden until the page has been rewound,
     // so the latest version never flashes. The timer is for when that fails.
@@ -34,12 +31,11 @@ const startsOpen = (version: string) =>
   <div class="page">
     <main>
       <VersionHero releases={releases} />
-      <Highlights />
       <section aria-labelledby="changelog">
         <h2 id="changelog">Changelog</h2>
         {
           releases.map((release) => (
-            <Release release={release} open={startsOpen(release.data.version)} />
+            <Release release={release} />
           ))
         }
       </section>

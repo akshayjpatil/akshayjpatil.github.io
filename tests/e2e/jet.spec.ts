@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { profile } from '../../src/data/profile';
 
 // Draws for real, with WebGPU running on the processor. The Vulkan flags are
 // what make the picture reach the page and not only the canvas.
@@ -106,7 +107,7 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await openPage(page);
     await expect(page.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('[data-role]')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(profile.role)).toBeInViewport({ ratio: 1 });
   });
 }
 
@@ -224,7 +225,7 @@ test('moving focus away pauses the game and gives the keys back', async ({ page 
   await start(page).click();
   await page.getByRole('combobox', { name: 'Version' }).focus();
   await expectState(page, 'paused');
-  await page.getByRole('link', { name: 'Stable release' }).focus();
+  await page.getByRole('link', { name: 'Play: guess the version bump' }).focus();
   expect(await pageKeeps(page, 'ArrowDown')).toBe(true);
   await button(page, 'Keep flying').click();
   await expectState(page, 'playing');
