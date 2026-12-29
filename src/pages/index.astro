@@ -293,27 +293,27 @@ const contributions = await loadContributions(saved, { token: process.env.GITHUB
       grid-template-columns: 1fr 1fr;
     }
 
-    .project:first-child {
+    .project:first-child:nth-last-child(odd) {
       grid-column: 1 / -1;
       flex-direction: row;
     }
 
-    .project:first-child .picture {
+    .project:first-child:nth-last-child(odd) .picture {
       flex: 0 0 60%;
       height: 20rem;
       clip-path: polygon(0 0, 100% 0, calc(100% - 5rem) 100%, 0 100%);
     }
 
-    .project:first-child .about {
+    .project:first-child:nth-last-child(odd) .about {
       justify-content: center;
       padding: 2rem 2rem 2rem 0.5rem;
     }
 
-    .project:first-child h3 {
+    .project:first-child:nth-last-child(odd) h3 {
       font-size: 2rem;
     }
 
-    .project:first-child .links {
+    .project:first-child:nth-last-child(odd) .links {
       margin-top: 0;
     }
 

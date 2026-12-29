@@ -10,6 +10,20 @@ const { picture } = Astro.props;
 ---
 
 {
+  picture === 'repairs' && (
+    <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path class="sky" d="M0 0h640v360H0z" />
+      <path class="far" d="M0 220 110 110l80 70 110-110 130 140 100-80 110 90v140H0z" />
+      <path class="hill" d="M0 270q160-50 330 0t310-20v110H0z" />
+      <path class="sail" d="M120 90h170v180H120zM350 90h170v180H350z" />
+      <path class="write" d="M145 130h90M165 160h80M165 190h50M145 220h70M375 130h90M395 160h80M395 190h100M375 220h70" />
+      <path class="wood" d="m250 70 14 14 20-20 14 14-20 20 20 20-14 14-20-20-20 20-14-14 20-20-20-20 14-14z" />
+      <path class="near" d="m455 82 14-14 16 16 36-36 14 14-50 50z" />
+    </svg>
+  )
+}
+
+{
   picture === 'stops' && (
     <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <path class="sky" d="M0 0h640v360H0z" />

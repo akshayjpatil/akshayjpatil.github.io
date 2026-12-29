@@ -9,7 +9,7 @@ export interface Project {
   name: string;
   summary: string;
   /** Which drawing in src/components/ProjectPicture.astro to show, if any. */
-  picture?: 'stops' | 'crate' | 'planes';
+  picture?: 'stops' | 'crate' | 'planes' | 'repairs';
   links: Link[];
 }
 
@@ -49,6 +49,15 @@ export const projects: Project[] = [
     links: [
       { label: 'npm', url: 'https://www.npmjs.com/package/tabstop' },
       { label: 'GitHub', url: 'https://github.com/akshayjpatil/tabstop' },
+    ],
+  },
+  {
+    name: 'react-a11y-repairs',
+    picture: 'repairs',
+    summary:
+      'An open dataset of 535 React components with accessibility bugs, each with a verified fix and tests.',
+    links: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/datasets/Akshayjp11/react-a11y-repairs' },
     ],
   },
   {
