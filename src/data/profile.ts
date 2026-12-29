@@ -36,7 +36,7 @@ export const profile: Profile = {
     { label: 'npm', url: 'https://www.npmjs.com/~akshayjpatil' },
     { label: 'LinkedIn', url: 'https://www.linkedin.com/in/akshay-j-patil' },
   ],
-  credlyUrl: '',
+  credlyUrl: 'https://www.credly.com/users/akshay-j-patil',
   web3formsKey: '059e9308-9fd4-4567-94a9-956a8a3af73e',
 };
 
