@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { filled } from './filled';
 
 test('an unknown address gets a page that links home', async ({ page }) => {
   const response = await page.goto('/no/such/page');
@@ -11,7 +12,7 @@ test('an unknown address gets a page that links home', async ({ page }) => {
   await expect(page).toHaveURL('/');
 });
 
-for (const path of ['/', '/no/such/page']) {
+for (const path of ['/', '/no/such/page', filled.url]) {
   test(`nothing overflows sideways at 320px on ${path}`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.goto(path);

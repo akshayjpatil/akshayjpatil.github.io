@@ -5,6 +5,21 @@
   --ink: #0e2a47;
   --muted: #48607a;
   --teal: #0f766e;
+  --surface: #fff;
+  --tint: #d9e8ec;
+  --line: #a3b9c4;
+
+  /* The valley in the jet game, by day. */
+  --scene-sky: #bcd6e8;
+  --scene-far: #8fa9b8;
+  --scene-snow: #f2f7f9;
+  --scene-hill: #5d8462;
+  --scene-near: #2c5a48;
+  --scene-lake: #2b6275;
+  --scene-sail: #f4f6f3;
+  --scene-wood: #dc7046;
+  --scene-tail: #178a72;
+  --scene-dark: #17313f;
 
   --font-text: 'Schibsted Grotesk Variable', system-ui, sans-serif;
   --font-score: 'Martian Mono Variable', ui-monospace, monospace;
@@ -21,6 +36,21 @@
     --ink: #e7f0f3;
     --muted: #a9becb;
     --teal: #5fd0c3;
+    --surface: #133049;
+    --tint: #1d425c;
+    --line: #4a6b82;
+
+    /* The same valley after sunset. */
+    --scene-sky: #35577c;
+    --scene-far: #41607a;
+    --scene-snow: #9db6c9;
+    --scene-hill: #24504c;
+    --scene-near: #173b3a;
+    --scene-lake: #174a5f;
+    --scene-sail: #dbe6ea;
+    --scene-wood: #d9774f;
+    --scene-tail: #35a38d;
+    --scene-dark: #0a1c2b;
   }
 }
 

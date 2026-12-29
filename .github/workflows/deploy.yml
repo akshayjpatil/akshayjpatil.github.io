@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Every day, so that the contributions on the page stay current.
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
 
 # Each job asks for only what it needs.
 permissions: {}
@@ -27,18 +31,21 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
-      - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e --if-present -- --trace off
-      - if: github.event_name == 'push'
+      # The tests build with the saved contributions. This build asks GitHub for the current ones.
+      - run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - if: github.ref == 'refs/heads/main' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
         uses: actions/configure-pages@v6
-      - if: github.event_name == 'push'
+      - if: github.ref == 'refs/heads/main' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
   deploy:
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
     needs: test
     runs-on: ubuntu-latest
     permissions:

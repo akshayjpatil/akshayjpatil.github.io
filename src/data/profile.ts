@@ -8,17 +8,9 @@ export interface Link {
 export interface Project {
   name: string;
   summary: string;
+  /** Which drawing in src/components/ProjectPicture.astro to show, if any. */
+  picture?: 'stops' | 'crate' | 'planes';
   links: Link[];
-}
-
-export interface Contribution {
-  /** The project it was made to, as "owner/name" on GitHub. */
-  repo: string;
-  /** The pull request's number. */
-  pull: number;
-  summary: string;
-  year?: number;
-  status: 'Merged' | 'Open';
 }
 
 export interface Article {
@@ -26,7 +18,17 @@ export interface Article {
   url: string;
 }
 
-export const profile: { name: string; intro: string; links: Link[] } = {
+export interface Profile {
+  name: string;
+  intro: string;
+  links: Link[];
+  /** The address of a public Credly profile. While empty, no certificates section is shown. */
+  credlyUrl: string;
+  /** The Web3Forms access key, which is safe to publish. While empty, no contact form is shown. */
+  web3formsKey: string;
+}
+
+export const profile: Profile = {
   name: 'Akshay Patil',
   intro: 'Full-stack developer. TypeScript and Node.js.',
   links: [
@@ -34,11 +36,14 @@ export const profile: { name: string; intro: string; links: Link[] } = {
     { label: 'npm', url: 'https://www.npmjs.com/~akshayjpatil' },
     { label: 'LinkedIn', url: 'https://www.linkedin.com/in/akshay-j-patil' },
   ],
+  credlyUrl: 'https://www.credly.com/users/akshay-j-patil',
+  web3formsKey: '059e9308-9fd4-4567-94a9-956a8a3af73e',
 };
 
 export const projects: Project[] = [
   {
     name: 'tabstop',
+    picture: 'stops',
     summary:
       'An accessibility agent that presses Tab through your page and reports what a keyboard user actually meets.',
     links: [
@@ -48,6 +53,7 @@ export const projects: Project[] = [
   },
   {
     name: 'desckribe',
+    picture: 'crate',
     summary: 'A command line tool that explains npm packages and helps you upgrade them.',
     links: [
       { label: 'npm', url: 'https://www.npmjs.com/package/desckribe' },
@@ -56,64 +62,12 @@ export const projects: Project[] = [
   },
   {
     name: 'storybook-addon-semantic-version',
+    picture: 'planes',
     summary: 'A Storybook addon that runs old and new versions of a component side by side.',
     links: [
       { label: 'npm', url: 'https://www.npmjs.com/package/storybook-addon-semantic-version' },
       { label: 'GitHub', url: 'https://github.com/akshayjpatil/storybook-addon-semantic-version' },
     ],
-  },
-];
-
-/** Pull requests to other people's projects, newest first. */
-export const contributions: Contribution[] = [
-  {
-    repo: 'JuliusBrussee/caveman',
-    pull: 1641,
-    summary: 'Detects the Antigravity CLI during install.',
-    year: 2026,
-    status: 'Open',
-  },
-  {
-    repo: 'storybookjs/react-inspector',
-    pull: 212,
-    summary: 'Shows shadow root content under its host element.',
-    year: 2026,
-    status: 'Open',
-  },
-  {
-    repo: 'JuliusBrussee/caveman',
-    pull: 35,
-    summary: 'Bundled caveman-compress as the /caveman:compress skill.',
-    year: 2026,
-    status: 'Merged',
-  },
-  {
-    repo: 'hagopj13/node-express-boilerplate',
-    pull: 12,
-    summary: 'Added Swagger UI support with swagger-jsdoc.',
-    year: 2020,
-    status: 'Merged',
-  },
-  {
-    repo: 'android/codelab-android-room-with-a-view',
-    pull: 26,
-    summary: 'Fixed a spelling mistake in build.gradle.',
-    year: 2019,
-    status: 'Merged',
-  },
-  {
-    repo: 'googlecodelabs/tools',
-    pull: 348,
-    summary: 'Fixed a broken sample view link.',
-    year: 2019,
-    status: 'Merged',
-  },
-  {
-    repo: 'paceuniversity/courses',
-    pull: 286,
-    summary: 'Updated the README.',
-    year: 2017,
-    status: 'Merged',
   },
 ];
 

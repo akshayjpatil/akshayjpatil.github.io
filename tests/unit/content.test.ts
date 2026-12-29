@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { contributions } from '../../src/data/profile';
+import { profile } from '../../src/data/profile';
 
 const src = fileURLToPath(new URL('../../src', import.meta.url));
 
@@ -11,14 +11,21 @@ const filesUnder = (dir: string): string[] =>
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name));
 
-describe('contributions', () => {
-  it('are listed newest first, with the year on every merged one', () => {
-    for (const { repo, status, year } of contributions) {
-      if (status === 'Merged') expect(year, repo).toBeDefined();
-    }
-    const years = contributions.flatMap(({ year }) => year ?? []);
-    expect(years).toEqual(years.toSorted((a, b) => b - a));
+describe('values the owner sets', () => {
+  it('credlyUrl is empty or the address of a Credly profile', () => {
+    expect(profile.credlyUrl).toMatch(/^$|^https:\/\/www\.credly\.com\/users\/[\w.-]+(\/badges)?\/?$/);
   });
+
+  it('web3formsKey is empty or an access key', () => {
+    expect(profile.web3formsKey).toMatch(/^$|^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i);
+  });
+});
+
+it('no page puts unescaped HTML into itself', () => {
+  const offenders = filesUnder(src).filter((file) =>
+    /set:html|innerHTML/.test(readFileSync(file, 'utf8')),
+  );
+  expect(offenders).toEqual([]);
 });
 
 describe('private details', () => {

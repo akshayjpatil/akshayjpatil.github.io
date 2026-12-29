@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { articles, contributions, profile, projects } from '../../src/data/profile';
+import saved from '../../src/data/contributions.json' with { type: 'json' };
+import { articles, profile, projects } from '../../src/data/profile';
+import { formatDate, summarize, totalLine } from '../../src/lib/contributions';
+import { filled, today } from './filled';
+
+const contributions = summarize(saved, new Date(today));
 
 const section = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 
@@ -8,6 +13,7 @@ async function expectEverything(page: Page) {
   await expect(page.getByText(profile.intro)).toBeVisible();
   for (const { label, url } of profile.links) {
     await expect(page.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', url);
+    await expect(page.getByRole('link', { name: label, exact: true }).locator('svg')).toBeVisible();
   }
 
   for (const { name, summary, links } of projects) {
@@ -16,19 +22,33 @@ async function expectEverything(page: Page) {
     for (const { label, url } of links) {
       const link = page.getByRole('link', { name: `${name} on ${label}`, exact: true });
       await expect(link).toHaveAttribute('href', url);
+      await expect(link.locator('svg')).toBeVisible();
     }
   }
 
-  const entries = section(page, 'Contributions').getByRole('listitem');
-  await expect(entries).toHaveCount(contributions.length);
-  for (const [i, { repo, pull, summary, year, status }] of contributions.entries()) {
-    await expect(entries.nth(i).getByRole('link')).toHaveAttribute(
+  const region = section(page, 'Contributions');
+  await expect(region.getByText(totalLine(contributions))).toBeVisible();
+  await expect(region.getByRole('heading', { level: 3 })).toHaveText(
+    contributions.repos.map(({ repo }) => repo),
+  );
+  await expect(region.locator('.pulls > li')).toHaveCount(contributions.merged + contributions.open);
+  for (const { repo, pulls } of contributions.repos) {
+    const card = region
+      .locator('.strip')
+      .filter({ has: page.getByRole('heading', { name: repo, exact: true }) });
+    await expect(card.getByRole('link', { name: repo, exact: true })).toHaveAttribute(
       'href',
-      `https://github.com/${repo}/pull/${pull}`,
+      `https://github.com/${repo}`,
     );
-    await expect(entries.nth(i)).toContainText(summary);
-    await expect(entries.nth(i)).toContainText(status, { ignoreCase: true });
-    if (year) await expect(entries.nth(i)).toContainText(String(year));
+    for (const [i, { number, title, createdAt, mergedAt }] of pulls.entries()) {
+      const entry = card.locator('.pulls > li').nth(i);
+      await expect(entry.getByRole('link', { name: title, exact: true })).toHaveAttribute(
+        'href',
+        `https://github.com/${repo}/pull/${number}`,
+      );
+      await expect(entry).toContainText(mergedAt ? 'Merged' : 'Open');
+      await expect(entry).toContainText(formatDate(mergedAt ?? createdAt));
+    }
   }
 
   const links = section(page, 'Writing').getByRole('link');
@@ -43,6 +63,12 @@ test('the page shows the projects, contributions and articles', async ({ page })
     'Contributions',
     'Writing',
   ]);
+});
+
+test('certificates and the contact form stay away until their values are set', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('form')).toHaveCount(0);
+  await expect(page.locator('a[href*="credly"]')).toHaveCount(0);
 });
 
 test('no request leaves the site', async ({ page, baseURL }) => {
@@ -63,9 +89,10 @@ test('a focused link has a visible outline', async ({ page }) => {
 });
 
 for (const colorScheme of ['light', 'dark'] as const) {
+  // The filled site has every section.
   test(`text has enough contrast in ${colorScheme} mode`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
-    await page.goto('/');
+    await page.goto(filled.url);
     const ratios = await page.evaluate(() => {
       const luminance = (colour: string) => {
         const [r, g, b] = colour.match(/\d+/g)!.map((part) => {
@@ -74,8 +101,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
         });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
-      const paper = luminance(getComputedStyle(document.documentElement).backgroundColor);
-      return [...document.querySelectorAll('main :is(h1, h2, h3, p, a)')].map((el) => {
+      const behind = (el: Element | null): string => {
+        const colour = getComputedStyle(el ?? document.documentElement).backgroundColor;
+        return el && colour === 'rgba(0, 0, 0, 0)' ? behind(el.parentElement) : colour;
+      };
+      const text = 'h1, h2, h3, p, a, time, .state, label, input, textarea, button';
+      return [...document.querySelectorAll(`main :is(${text})`)].map((el) => {
+        const paper = luminance(behind(el));
         const text = luminance(getComputedStyle(el).color);
         return (Math.max(text, paper) + 0.05) / (Math.min(text, paper) + 0.05);
       });
