@@ -303,7 +303,9 @@ export function createSkins(air: Air) {
   const spruce = plantMaterial(air, look.spruceLow, look.spruceHigh, { sways: true, through: 0.5 });
   const leafy = plantMaterial(air, look.leafLow, look.leafHigh, { sways: true, through: 1 });
   const stone = plantMaterial(air, look.stoneLow, look.stoneHigh);
-  const painted = new MeshLambertNodeMaterial({ vertexColors: true, side: DoubleSide });
+  const painted = new MeshLambertNodeMaterial({ side: DoubleSide });
+  // Without a node of its own, three would not tell this material that the air has changed.
+  painted.colorNode = attribute<'vec3'>('color', 'vec3');
   shadeBy(painted, float(1));
   setPlain(painted, plainMaterial(air, attribute<'vec3'>('color', 'vec3'), { side: DoubleSide }));
   return { spruce, leafy, stone, painted };

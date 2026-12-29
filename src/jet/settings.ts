@@ -342,7 +342,7 @@ const lava: Look = {
   rockDark: [0.012, 0.011, 0.013],
   rockLight: [0.075, 0.066, 0.066],
   // There is no snow here. In its place is rock that still glows.
-  snow: [11, 1.8, 0.11],
+  snow: [4.5, 0.55, 0.03],
   stonesDark: [0.02, 0.016, 0.016],
   stonesLight: [0.07, 0.055, 0.05],
   riverLight: [7, 1.35, 0.2],
@@ -368,7 +368,7 @@ const lava: Look = {
   meadowAbove: [0.03, 0.026, 0.026],
   forestAbove: [0.02, 0.017, 0.016],
   rockAbove: [0.035, 0.03, 0.03],
-  snowAbove: [6, 0.7, 0.03],
+  snowAbove: [3.5, 0.4, 0.02],
   beachAbove: [0.05, 0.035, 0.03],
   meadowPlain: [0.03, 0.026, 0.026],
   forestPlain: [0.02, 0.017, 0.016],
