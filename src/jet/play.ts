@@ -1,4 +1,6 @@
-import { advance, newGame, scoreOf, speedAt, type Game } from '../lib/jet';
+import { advance, newGame, paceOf, scoreOf, speedAt, type Game } from '../lib/jet';
+import { landLoader } from '../lib/lands';
+import { STAGE_SECONDS, stages } from '../lib/stages';
 import { createRenderer, type Renderer } from './renderer';
 import { World } from './scene';
 import type { FirstSurvey } from './survey';
@@ -20,6 +22,10 @@ const STEER: Record<string, readonly [x: number, y: number]> = {
 const DRAG_REACH = 62;
 /** Leaves the explosion to be seen before the score covers it. */
 const CRASH_SECONDS = 1.1;
+/** How long a stage's name stays up. */
+const TITLE_SECONDS = 3;
+/** The next land is asked for after this long, unless the graphics card is seen to keep up sooner. */
+const FETCH_AFTER_SECONDS = 3;
 /** The idle scene comes to rest after this long, slowing down over the last part (WCAG 2.2.2). */
 const IDLE_MS = 5000;
 const IDLE_SLOWING_MS = 1500;
@@ -58,12 +64,16 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     mach: find('mach'),
     hulls: find('hulls'),
     hullsText: find('hulls-text'),
+    leg: find('leg'),
+    flown: find('flown'),
   };
+  const title = { number: find('title-number'), name: find('title-name') };
   const quitButton = find<HTMLButtonElement>('quit');
   const startButton = find<HTMLButtonElement>('start');
   const againButton = find<HTMLButtonElement>('again');
   const resumeButton = find<HTMLButtonElement>('resume');
   const finalScore = find('final');
+  const reached = find('reached');
   const best = find('best');
   const news = find('news');
 
@@ -72,6 +82,7 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
 
   const [opened, world] = await Promise.all([createRenderer(canvas), World.build(surveyed)]);
   let renderer: Renderer = opened;
+  const lands = landLoader(world);
   let state: State = 'idle';
   let game: Game | null = null;
   let highest = 0;
@@ -118,13 +129,35 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
 
   const hullsLeft = (hulls: number) => `${hulls} ${hulls === 1 ? 'hull' : 'hulls'} left`;
 
+  const stageName = (index: number) => `Stage ${index + 1}: ${stages[index].name}`;
+
+  /** Changes to a stage's land. If it could not be made, the jet flies on over the one it has. */
+  function visit(index: number) {
+    const there = world.has(index);
+    if (there) world.show(index);
+    setText(title.number, `Stage ${index + 1}`);
+    setText(title.name, there ? stages[index].name : '');
+    news.textContent = there ? `${stageName(index)}.` : `Stage ${index + 1}.`;
+  }
+
   function showHud() {
     if (!game) return;
     canvas.dataset.place = `${game.player.x.toFixed(1)} ${game.player.y.toFixed(1)}`;
     setText(hud.score, numbers.format(scoreOf(game)));
-    setText(hud.mach, `Mach ${(Math.sqrt(speedAt(game.time)) * 0.9).toFixed(1)}`);
+    setText(hud.mach, `Mach ${(Math.sqrt(speedAt(paceOf(game))) * 0.9).toFixed(1)}`);
     hud.hulls.dataset.left = String(game.hulls);
     setText(hud.hullsText, hullsLeft(game.hulls));
+    setText(hud.leg, `Stage ${game.stage + 1} of ${stages.length}`);
+    hud.flown.style.transform = `scaleX(${(game.stageTime / STAGE_SECONDS).toFixed(3)})`;
+    const opening = !game.over && game.crossing === 0 && game.stageTime < TITLE_SECONDS;
+    stage.toggleAttribute('data-titled', opening);
+  }
+
+  /** Gets the next land under way, and says whether the jet should stay in the cloud for it. */
+  function lookAhead({ stage: index, time, crossing }: Game, dt: number) {
+    const next = index + 1;
+    if (quick || time > FETCH_AFTER_SECONDS) lands.fetch(next);
+    return lands.waitFor(next, crossing > 0 && crossing < 0.5 ? dt : 0);
   }
 
   const draw = () => {
@@ -190,11 +223,15 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     }
     const events =
       state === 'playing' && game && !game.over
-        ? advance(game, { ...steer(), dragTo: drag?.to }, dt, Math.random)
+        ? advance(game, { ...steer(), dragTo: drag?.to, wait: lookAhead(game, dt) }, dt, Math.random)
         : [];
     world.advance(dt, game, events, calm.matches);
     for (const event of events) {
       if (event.type === 'hurt' && event.hulls) news.textContent = `Hit. ${hullsLeft(event.hulls)}.`;
+      if (event.type === 'stage') {
+        lands.restart();
+        visit(event.stage);
+      }
     }
     draw();
     showHud();
@@ -218,13 +255,14 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     drag = null;
   }
 
-  function start(scroll = true) {
+  function start(scroll = true, from = 0) {
     if (closed) return;
     letGo();
-    game = newGame();
+    game = newGame(from);
     sinceCrash = 0;
     world.rest();
-    news.textContent = '';
+    lands.restart();
+    visit(from);
     canvas.focus({ preventScroll: true });
     setState('playing');
     if (scroll) stage.scrollIntoView({ block: 'nearest' });
@@ -238,13 +276,17 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     const first = highest === 0;
     highest = Math.max(highest, score);
     finalScore.textContent = `${numbers.format(score)} points`;
+    reached.textContent = finished.won
+      ? 'All four stages flown.'
+      : `You reached stage ${finished.stage + 1}, ${stages[finished.stage].name}.`;
     best.textContent = first ? '' : record ? 'Your best yet.' : `Your best is ${numbers.format(highest)}.`;
     // Keys that are still down stay in `held`, so that they do not scroll the page.
     drag = null;
     const hadFocus = stage.contains(document.activeElement);
     setState('over');
     if (hadFocus) againButton.focus({ preventScroll: true });
-    news.textContent = `Shot down. ${finalScore.textContent}. ${best.textContent}`;
+    const how = finished.won ? '' : 'Shot down. ';
+    news.textContent = `${how}${finalScore.textContent}. ${reached.textContent} ${best.textContent}`;
   }
 
   function pause() {
@@ -272,6 +314,7 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     game = null;
     restAt = null;
     world.rest();
+    world.show(0);
     setState('idle');
     news.textContent = '';
     if (hadFocus) startButton.focus({ preventScroll: true });
@@ -287,7 +330,8 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     if ((event.target as Element).closest('button')) event.preventDefault();
   });
   startButton.addEventListener('click', () => start());
-  againButton.addEventListener('click', () => start());
+  // Back to the stage where the jet went down, or to the first after a win.
+  againButton.addEventListener('click', () => start(true, game && !game.won ? game.stage : 0));
   resumeButton.addEventListener('click', resume);
   for (const button of [quitButton, ...stage.querySelectorAll('[data-jet-leave]')]) {
     button.addEventListener('click', quit);
@@ -381,6 +425,8 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
         renderer.close();
         renderer = await createRenderer(canvas);
         recovering = false;
+        // A land may have failed for want of a card.
+        lands.restart();
         if (renderer.software) world.makePlain();
         fit();
         watch();

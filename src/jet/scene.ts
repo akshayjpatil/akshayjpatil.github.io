@@ -12,7 +12,7 @@ import {
   type Material,
   type WebGPURenderer,
 } from 'three/webgpu';
-import { speedAt, type Game, type GameEvent } from '../lib/jet';
+import { paceOf, speedAt, type Game, type GameEvent } from '../lib/jet';
 import { stages } from '../lib/stages';
 import { createAir } from './air';
 import { Effects } from './effects';
@@ -400,7 +400,7 @@ export class World {
     this.seconds += dt;
     this.air.clock.value = this.seconds;
     const flying = game !== null && !game.over;
-    const wanted = game ? FLYING_SPEED * Math.sqrt(speedAt(game.time)) : IDLE_SPEED;
+    const wanted = game ? FLYING_SPEED * Math.sqrt(speedAt(paceOf(game))) : IDLE_SPEED;
     const speed = game?.over ? wanted * 0.25 : wanted;
 
     this.along += speed * dt;
