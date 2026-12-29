@@ -45,7 +45,9 @@ async function coloursShown(page: Page) {
   // The sky, away from the text and buttons.
   const { x, y, width, height } = (await stage(page).boundingBox())!;
   const clip = { x: x + width / 2, y: y + height * 0.2, width: width / 2, height: height * 0.4 };
-  const image = (await page.screenshot({ clip })).toString('base64');
+  // Without the still picture behind the game, which has colours of its own.
+  const style = '.poster { visibility: hidden }';
+  const image = (await page.screenshot({ clip, style })).toString('base64');
   return page.evaluate(async (data) => {
     const picture = new Image();
     picture.src = `data:image/png;base64,${data}`;
@@ -164,6 +166,21 @@ async function openPageSlowly(page: Page) {
   await start(page).click();
   await expect(button(page, 'Loading…')).toBeVisible();
   return release;
+}
+
+for (const [name, width] of [
+  ['narrow', 390],
+  ['wide', 1280],
+] as const) {
+  test(`the ${name} picture of the scene shows while the game loads`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openPageSlowly(page);
+    const poster = stage(page).locator('.poster');
+    const shown = () =>
+      poster.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth && image.currentSrc);
+    await expect.poll(shown).toContain(`opening-${name}`);
+    await expect(poster).toBeInViewport({ ratio: 1 });
+  });
 }
 
 test('a click before the game has loaded still starts it', async ({ page }) => {
