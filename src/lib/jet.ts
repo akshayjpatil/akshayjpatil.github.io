@@ -5,6 +5,8 @@
  * the lake, z ahead of the player.
  */
 
+import { CROSSING_SECONDS, STAGE_SECONDS, stages } from './stages';
+
 export const HULLS = 3;
 export const FLOOR = 9;
 export const CEILING = 46;
@@ -27,6 +29,11 @@ const ENEMY_SPEED = 125;
 const WEAVE = 11;
 const MAX_STEP = 1 / 60;
 const POINTS_PER_SECOND = 10;
+/** How far along the pace each stage starts, and how far it rises while it lasts. */
+const PACE_STEP = 22;
+const PACE_RISE = 38;
+/** Where the jet stays in the cloud, just short of half way, while the next land is not ready. */
+const HELD = 0.499;
 
 export type EnemyKind = 'cruiser' | 'weaver' | 'gunner';
 
@@ -65,7 +72,16 @@ export interface Bullet {
 }
 
 export interface Game {
+  /** Seconds flown in all, which count towards the score. */
   time: number;
+  /** Which stage the jet is over, counting from 0. */
+  stage: number;
+  /** Seconds of this stage that have been flown. */
+  stageTime: number;
+  /** 0 out of cloud, else how far through the cloud between two stages, up to 1. */
+  crossing: number;
+  /** Set once the last stage has been flown. */
+  won: boolean;
   points: number;
   hulls: number;
   over: boolean;
@@ -85,6 +101,8 @@ export interface Controls {
   steerY: number;
   /** The place a drag is asking for. It wins over steering. */
   dragTo?: { x: number; y: number } | null;
+  /** Set while the next land is not ready, which keeps the jet in the cloud. */
+  wait?: boolean;
 }
 
 interface Place {
@@ -94,22 +112,34 @@ interface Place {
 }
 
 export type GameEvent =
-  | ({ type: 'tracer' | 'shot' | 'spark' | 'over' } & Place)
+  | ({ type: 'tracer' | 'shot' | 'spark' | 'over' | 'won' } & Place)
+  | ({ type: 'stage'; stage: number } & Place)
   | ({ type: 'kill'; kind: EnemyKind; points: number } & Place)
   | ({ type: 'hurt'; hulls: number } & Place);
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
-/** 1 at take-off, rising to 2.5. */
-export const speedAt = (time: number) => Math.min(2.5, 1 + time / 60);
+/**
+ * How hard the flying is now. Each stage starts a little easier than the one
+ * before it ended.
+ */
+export const paceOf = ({ stage, stageTime }: Game) =>
+  stage * PACE_STEP + (stageTime * PACE_RISE) / STAGE_SECONDS;
 
-export const spawnGapAt = (time: number) => Math.max(0.5, 1.45 - time / 75);
+/** 1 at a pace of 0, rising to 2.5. */
+export const speedAt = (pace: number) => Math.min(2.5, 1 + pace / 60);
+
+export const spawnGapAt = (pace: number) => Math.max(0.5, 1.45 - pace / 75);
 
 export const scoreOf = (game: Game) => game.points + Math.floor(game.time * POINTS_PER_SECOND);
 
-export function newGame(): Game {
+export function newGame(stage = 0): Game {
   return {
     time: 0,
+    stage,
+    stageTime: 0,
+    crossing: 0,
+    won: false,
     points: 0,
     hulls: HULLS,
     over: false,
@@ -123,15 +153,15 @@ export function newGame(): Game {
   };
 }
 
-export function pickKind(time: number, random: () => number): EnemyKind {
+export function pickKind(pace: number, random: () => number): EnemyKind {
   const roll = random();
-  if (time > 12 && roll < 0.3) return 'gunner';
-  if (time > 5 && roll < 0.65) return 'weaver';
+  if (pace > 12 && roll < 0.3) return 'gunner';
+  if (pace > 5 && roll < 0.65) return 'weaver';
   return 'cruiser';
 }
 
 function spawn(game: Game, random: () => number) {
-  const kind = pickKind(game.time, random);
+  const kind = pickKind(paceOf(game), random);
   // Some head straight for the player, so staying still is never safe for long.
   const aimed = random() < 0.45;
   const x = aimed ? game.player.x : (random() * 2 - 1) * REACH;
@@ -195,9 +225,9 @@ function fire(game: Game, events: GameEvent[]) {
 }
 
 const enemySpeed = (game: Game, { kind }: Enemy) =>
-  ENEMY_SPEED * speedAt(game.time) * enemyKinds[kind].pace;
+  ENEMY_SPEED * speedAt(paceOf(game)) * enemyKinds[kind].pace;
 
-function moveEnemy(game: Game, enemy: Enemy, dt: number, events: GameEvent[]) {
+function moveEnemy(game: Game, enemy: Enemy, dt: number, armed: boolean, events: GameEvent[]) {
   enemy.z -= enemySpeed(game, enemy) * dt;
   enemy.age += dt;
   enemy.sinceHit += dt;
@@ -205,11 +235,11 @@ function moveEnemy(game: Game, enemy: Enemy, dt: number, events: GameEvent[]) {
     enemy.x = enemy.lane + Math.sin(enemy.age * 2.1) * WEAVE;
     enemy.vx = Math.cos(enemy.age * 2.1) * 2.1 * WEAVE;
   }
-  if (enemy.kind !== 'gunner') return;
+  if (enemy.kind !== 'gunner' || !armed) return;
   enemy.nextShot -= dt;
   if (enemy.nextShot <= 0 && enemy.z > 130) {
     enemy.nextShot = 1.5;
-    const vz = -SHOT_SPEED * Math.sqrt(speedAt(game.time)) - enemySpeed(game, enemy) * 0.4;
+    const vz = -SHOT_SPEED * Math.sqrt(speedAt(paceOf(game))) - enemySpeed(game, enemy) * 0.4;
     const shot: Bullet = { x: enemy.x, y: enemy.y, z: enemy.z - 8, vx: 0, vy: 0, vz };
     // Aimed at where the player is now, so moving on avoids it.
     shot.vx = ((game.player.x - shot.x) / shot.z) * -vz;
@@ -230,7 +260,7 @@ function hurt(game: Game, events: GameEvent[]) {
   events.push({ type: 'over', ...place });
 }
 
-function collide(game: Game, events: GameEvent[]) {
+function collide(game: Game, inCloud: boolean, events: GameEvent[]) {
   const { player } = game;
   const near = (a: Place, b: Place, x: number, y: number, z: number) =>
     Math.abs(a.x - b.x) < x && Math.abs(a.y - b.y) < y && Math.abs(a.z - b.z) < z;
@@ -251,6 +281,7 @@ function collide(game: Game, events: GameEvent[]) {
   }
 
   const here = { x: player.x, y: player.y, z: 0 };
+  if (inCloud) return;
   for (const enemy of game.enemies) {
     if (game.over || player.safeFor > 0 || enemy.hits <= 0) continue;
     if (!near(enemy, here, 7.5, 3.6, 8)) continue;
@@ -267,23 +298,68 @@ function collide(game: Game, events: GameEvent[]) {
   }
 }
 
+/** Whether the stage is over, or the next one has not quite begun. */
+const isInCloud = ({ crossing, stageTime }: Game) => crossing > 0 || stageTime >= STAGE_SECONDS;
+
+function arrive(game: Game, events: GameEvent[]) {
+  const { x, y } = game.player;
+  game.stage++;
+  game.stageTime = 0;
+  game.hulls = Math.min(HULLS, game.hulls + 1);
+  game.nextTracer = 0.7;
+  game.nextSpawn = FIRST_SPAWN;
+  events.push({ type: 'stage', stage: game.stage, x, y, z: 0 });
+}
+
+/** Flies on through the cloud at the end of a stage. */
+function cross(game: Game, { wait }: Controls, dt: number, events: GameEvent[]) {
+  // A stage that has just been reached has no time flown yet.
+  const leaving = game.stageTime >= STAGE_SECONDS;
+  const finishing = leaving && game.stage === stages.length - 1;
+  game.crossing += dt / CROSSING_SECONDS;
+  // Half way, where the cloud is thickest.
+  if (leaving && game.crossing >= 0.5 - 1e-9) {
+    if (wait && !finishing) {
+      game.crossing = HELD;
+      return;
+    }
+    game.enemies = [];
+    game.tracers = [];
+    game.shots = [];
+    if (!finishing) arrive(game, events);
+  }
+  if (game.crossing < 1 - 1e-9) return;
+  game.crossing = 0;
+  if (!finishing) return;
+  game.won = game.over = true;
+  const { x, y } = game.player;
+  events.push({ type: 'won', x, y, z: 0 });
+}
+
 function tick(game: Game, controls: Controls, dt: number, random: () => number, events: GameEvent[]) {
+  const inCloud = isInCloud(game);
   game.time += dt;
   movePlayer(game, controls, dt);
 
-  game.nextTracer -= dt;
-  if (game.nextTracer <= 0) {
-    game.nextTracer += TRACER_GAP;
-    fire(game, events);
+  if (!inCloud) {
+    game.stageTime += dt;
+    // Steps of a sixtieth do not add up to exactly a minute.
+    if (game.stageTime >= STAGE_SECONDS - 1e-9) game.stageTime = STAGE_SECONDS;
+
+    game.nextTracer -= dt;
+    if (game.nextTracer <= 0) {
+      game.nextTracer += TRACER_GAP;
+      fire(game, events);
+    }
+
+    game.nextSpawn -= dt;
+    if (game.nextSpawn <= 0) {
+      game.nextSpawn += spawnGapAt(paceOf(game));
+      spawn(game, random);
+    }
   }
 
-  game.nextSpawn -= dt;
-  if (game.nextSpawn <= 0) {
-    game.nextSpawn += spawnGapAt(game.time);
-    spawn(game, random);
-  }
-
-  for (const enemy of game.enemies) moveEnemy(game, enemy, dt, events);
+  for (const enemy of game.enemies) moveEnemy(game, enemy, dt, !inCloud, events);
   for (const bullets of [game.tracers, game.shots]) {
     for (const bullet of bullets) {
       bullet.x += bullet.vx * dt;
@@ -292,11 +368,13 @@ function tick(game: Game, controls: Controls, dt: number, random: () => number, 
     }
   }
 
-  collide(game, events);
+  collide(game, inCloud, events);
 
   game.enemies = game.enemies.filter(({ z, hits }) => hits > 0 && z > -30);
   game.tracers = game.tracers.filter(({ z, spent }) => !spent && z < TRACER_RANGE);
   game.shots = game.shots.filter(({ z, spent }) => !spent && z > -30);
+
+  if (inCloud) cross(game, controls, dt, events);
 }
 
 /** Moves the game on by `seconds` and says what happened. `random` works like `Math.random`. */

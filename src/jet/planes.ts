@@ -628,7 +628,7 @@ function paint(air: Air, burn: Node<'float'>, flash?: Node<'float'>) {
     const ray = reflect(toEye.negate(), normal).toVar();
     const facing = max(dot(normal, toEye), 0);
     const edge = pow(facing.oneMinus(), 4).toVar();
-    const seen = mix(vec3(0.07, 0.11, 0.1), air.mist(ray).mul(0.9), smoothstep(-0.15, 0.25, ray.y));
+    const seen = mix(air.look.below, air.mist(ray).mul(0.9), smoothstep(-0.15, 0.25, ray.y));
     const polish = finish.x.oneMinus().mul(edge.mul(0.3).add(finish.y.mul(0.3)).add(0.03));
     // A rim of sunlight, only on the edges that the sun can reach.
     const rim = pow(facing.oneMinus(), 3).mul(max(dot(normal, air.sun).add(0.25), 0));

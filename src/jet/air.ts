@@ -7,7 +7,6 @@
  */
 import {
   BackSide,
-  Color,
   DataTexture,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -23,6 +22,7 @@ import {
   cameraProjectionMatrix,
   dot,
   exp,
+  float,
   Fn,
   max,
   mix,
@@ -41,9 +41,9 @@ import {
   vec4,
 } from 'three/tsl';
 import type { Node } from 'three/webgpu';
-import { SUN } from './land';
 import { NOISE_SIZE, type Patterns } from './patterns';
 import { setPlain } from './plain';
+import { settings, type Look, type Rgb } from './settings';
 
 function patternTexture(data: Patterns) {
   const result = new DataTexture(data, NOISE_SIZE, NOISE_SIZE);
@@ -56,26 +56,43 @@ function patternTexture(data: Patterns) {
   return result;
 }
 
-const shade = (hex: number, strength = 1) => {
-  const { r, g, b } = new Color(hex);
-  return vec3(r * strength, g * strength, b * strength);
-};
+type Colours = { [K in keyof Look as Look[K] extends Rgb ? K : never]: Look[K] };
+type Amounts = { [K in keyof Look as Look[K] extends number ? K : never]: Look[K] };
+
+const entries = <T extends object>(from: T) => Object.entries(from) as [keyof T & string, T[keyof T]][];
+
+/** A uniform for every part of a look, and a way to put on another one. */
+function createLook(from: Look) {
+  const colours = {} as Record<keyof Colours, ReturnType<typeof uniform<'vec3', Vector3>>>;
+  const amounts = {} as Record<keyof Amounts, ReturnType<typeof uniform<'float', number>>>;
+  const beds = uniform(new Vector2(...from.beds));
+  for (const [name, value] of entries(from)) {
+    if (typeof value === 'number') amounts[name as keyof Amounts] = uniform(value);
+    else if (name !== 'beds') colours[name as keyof Colours] = uniform(new Vector3(...(value as Rgb)));
+  }
+  const wear = (next: Look) => {
+    beds.value.set(...next.beds);
+    for (const name of Object.keys(colours) as (keyof Colours)[]) colours[name].value.set(...next[name]);
+    for (const name of Object.keys(amounts) as (keyof Amounts)[]) amounts[name].value = next[name];
+  };
+  return { look: { ...colours, ...amounts, beds }, wear };
+}
 
 export function createAir(data: Patterns) {
   const patterns = texture(patternTexture(data));
   /** Seconds that the world has been moving. It stands still when the game does. */
   const clock = uniform(0);
-  const sun = vec3(SUN.x, SUN.y, SUN.z);
-  const flat = new Vector2(SUN.x, SUN.z).normalize();
-  const sunFlat = vec2(flat.x, flat.y);
+  const { look, wear } = createLook(settings.lake.look);
+  const { sun, glow, mistAway, mistSun } = look;
+  const sunFlat = normalize(sun.xz);
+  /** The cloud between two stages: its colour, and how much of it there is in each metre. */
+  const cloud = { colour: uniform(new Vector3()), thickness: uniform(0) };
 
-  const zenith = shade(0x3a6fb0, 0.8);
-  const upper = shade(0x86b1dc, 0.95);
-  const horizonAway = shade(0xc2d6e8, 0.95);
-  const horizonSun = shade(0xffe2b8, 1.25);
-  const mistAway = shade(0xb3cbe2, 0.95);
-  const mistSun = shade(0xfae6cb, 1.12);
-  const glow = shade(0xffc887);
+  /** Hides a colour in that cloud, but not one as near as the jet. */
+  const inCloud = Fn(([colour, distance]: [Node<'vec3'>, Node<'float'>]) =>
+    mix(cloud.colour, colour, exp(max(distance.sub(31), 0).mul(cloud.thickness).negate())),
+  );
+  const FAR = float(6000);
 
   /** The colour of the air along a ray, which distant things fade into. */
   const mist = Fn(([ray]: [Node<'vec3'>]) => {
@@ -92,8 +109,8 @@ export function createAir(data: Patterns) {
     const up = max(ray.y, 0).toVar();
     const across = normalize(ray.xz.add(vec2(1e-5, 0)));
     const side = pow(max(dot(across, sunFlat).mul(0.5).add(0.5), 0), 3);
-    const colour = mix(mix(horizonAway, horizonSun, side), upper, smoothstep(0, 0.26, up)).toVar();
-    colour.assign(mix(colour, zenith, smoothstep(0.1, 0.8, up)));
+    const colour = mix(mix(look.horizonAway, look.horizonSun, side), look.upper, smoothstep(0, 0.26, up)).toVar();
+    colour.assign(mix(colour, look.zenith, smoothstep(0.1, 0.8, up)));
 
     const near = max(dot(ray, sun), 0).toVar();
     colour.addAssign(
@@ -109,14 +126,14 @@ export function createAir(data: Patterns) {
     const here = thick(at).toVar();
     const lit = here.sub(thick(at.add(sunFlat.mul(0.018)))).mul(5).add(0.55).clamp(0, 1);
     const body = smoothstep(0.53, 0.68, here).mul(smoothstep(0.03, 0.2, up)).toVar();
-    const cloud = mix(shade(0x93a6bf, 0.92), shade(0xfff3df, 1.35), lit).add(
+    const cloud = mix(look.cloudDark, look.cloudLight, lit).add(
       glow.mul(pow(near, 6).mul(body.oneMinus()).mul(0.7)),
     );
-    colour.assign(mix(colour, cloud, body.mul(0.9)));
+    colour.assign(mix(colour, cloud, body.mul(look.cloudy)));
     // High, thin streaks.
     const streak = patterns.sample(plane.mul(vec2(0.045, 0.14)).add(vec2(0.4, 0.1))).g;
     const veil = smoothstep(0.5, 0.78, streak).mul(smoothstep(0.08, 0.35, up)).mul(0.35);
-    colour.assign(mix(colour, shade(0xfff1dd, 1.15), veil.mul(body.oneMinus())));
+    colour.assign(mix(colour, look.streaks, veil.mul(body.oneMinus())));
 
     // Meet the mist at the horizon, so that no seam shows between land and sky.
     return mix(mist(ray), colour, smoothstep(0, 0.1, up));
@@ -127,27 +144,28 @@ export function createAir(data: Patterns) {
     const off = normalize(direction).sub(sun).length().toVar();
     const core = exp(off.mul(off).mul(-1 / 0.022 ** 2)).mul(16);
     const halo = exp(off.mul(-1 / 0.05)).mul(1.5).add(exp(off.mul(-1 / 0.18)).mul(0.35));
-    return vec3(1, 0.87, 0.66).mul(core.add(halo));
+    return look.disc.mul(core.add(halo));
   });
 
   /** How much of a thing still shows through the mist, and thicker mist low in the valley. */
   const clearness = Fn(([place]: [Node<'vec3'>]) => {
     const distance = place.sub(cameraPosition).length().toVar();
     const low = exp(max(place.y, 0).mul(-1 / 70)).mul(0.75).add(0.7);
-    const depth = max(distance.sub(90), 0).mul(0.00034).mul(low);
+    const depth = max(distance.sub(90), 0).mul(look.mistiness).mul(low);
     return exp(vec3(0.86, 1, 1.2).mul(depth.negate())).mul(
       smoothstep(2700, 3650, distance).oneMinus(),
     );
   });
 
   const fog = Fn(() => {
-    const ray = normalize(positionWorld.sub(cameraPosition));
+    const toHere = positionWorld.sub(cameraPosition).toVar();
     const clear = clearness(positionWorld).toVar();
-    return vec4(output.rgb.mul(clear).add(mist(ray).mul(clear.oneMinus())), output.a);
+    const seen = output.rgb.mul(clear).add(mist(normalize(toHere)).mul(clear.oneMinus()));
+    return vec4(inCloud(seen, toHere.length()), output.a);
   })();
 
   const material = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, fog: false });
-  material.colorNode = sky(positionLocal).add(sunDisc(positionLocal));
+  material.colorNode = inCloud(sky(positionLocal).add(sunDisc(positionLocal)), FAR);
   // Always behind everything, however far away that is.
   material.vertexNode = Fn(() => {
     const turned = modelViewMatrix.mul(vec4(positionLocal, 0)).xyz;
@@ -160,8 +178,9 @@ export function createAir(data: Patterns) {
   clearSky.colorNode = Fn(() => {
     const ray = normalize(positionLocal).toVar();
     const near = max(dot(ray, sun), 0);
-    const colour = mix(mix(horizonAway, upper, smoothstep(0.05, 0.26, ray.y)), zenith, smoothstep(0.1, 0.8, ray.y));
-    return mix(varying(mist(positionLocal)), colour, smoothstep(0, 0.12, ray.y)).add(glow.mul(pow(near, 24)));
+    const colour = mix(mix(look.horizonAway, look.upper, smoothstep(0.05, 0.26, ray.y)), look.zenith, smoothstep(0.1, 0.8, ray.y));
+    const seen = mix(varying(mist(positionLocal)), colour, smoothstep(0, 0.12, ray.y));
+    return inCloud(seen.add(glow.mul(pow(near, 24))), FAR);
   })();
   const dome = new Mesh(new SphereGeometry(1, 32, 16), material);
   dome.frustumCulled = false;
@@ -169,7 +188,7 @@ export function createAir(data: Patterns) {
   // After the land, so that only the sky that shows is worked out.
   dome.renderOrder = 10;
 
-  return { clock, patterns, sun, sunVector: new Vector3(SUN.x, SUN.y, SUN.z), mist, sky, fog, clearness, dome };
+  return { clock, patterns, look, wear, sun, mist, sky, fog, clearness, cloud, inCloud, dome };
 }
 
 export type Air = ReturnType<typeof createAir>;

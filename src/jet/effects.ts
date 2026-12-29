@@ -40,7 +40,6 @@ import {
   vec4,
 } from 'three/tsl';
 import type { Air } from './air';
-import { SKYLIGHT, SUNLIGHT } from './land';
 import { smooth } from './noise';
 import { setPlain } from './plain';
 
@@ -143,6 +142,8 @@ export class Effects {
   readonly mesh: Mesh;
   /** 1 as the guns fire, and soon 0 again. */
   firing = 0;
+  /** Whether what lies below is lava, which throws up embers and not foam. */
+  overLava = false;
   private readonly geometry = new InstancedBufferGeometry();
   private readonly spot = new InstancedBufferAttribute(new Float32Array(MOST * 4), 4);
   private readonly line = new InstancedBufferAttribute(new Float32Array(MOST * 4), 4);
@@ -247,10 +248,21 @@ export class Effects {
     if (at.y < NEAR_WATER) this.waterRing(at, large * (1.25 - at.y / 40));
   }
 
-  /** What an explosion does to the lake under it. */
+  /** What an explosion does to the lake or the lava under it. */
   private waterRing({ x, y, z }: Vector3, large: number) {
     const under = { x, y: 0.35, z };
     const age = -y / 260;
+    if (this.overLava) {
+      for (let i = 0; i < 18; i++) {
+        const angle = Math.random() * 6.3;
+        const out = (8 + Math.random() * 16) * large;
+        this.puff(under, {
+          ...{ kind: STREAK, vx: Math.cos(angle) * out, vy: 14 + Math.random() * 16, vz: Math.sin(angle) * out },
+          ...{ drag: 0.8, weight: GRAVITY, size: 0.3, age, life: 0.7 + Math.random() * 0.5, colour: EMBER },
+        });
+      }
+      return;
+    }
     this.puff(under, {
       ...{ kind: FOAM, size: 5 * large, grow: 46 * large, drag: 2.2, age, life: 1.15 },
       ...{ colour: FOAM_COLOUR, cover: 0.95 },
@@ -528,8 +540,7 @@ function effectsMaterial(air: Air, fine: boolean) {
     };
     const thick = (fine ? thickness(where) : float(0.5)).toVar();
     const thickSunward = (fine ? thickness(where.add(sunStep)) : float(0.5)).toVar();
-    const sunlight = rgb(SUNLIGHT);
-    const skylight = rgb(SKYLIGHT);
+    const { sunlight, skylight } = air.look;
 
     If(is(CLOUD), () => {
       const body = out.oneMinus().toVar();

@@ -8,19 +8,20 @@ import {
   attribute,
   cameraPosition,
   dot,
+  exp,
   max,
   mix,
   normalize,
   normalWorldGeometry,
   positionWorld,
   pow,
+  sin,
   smoothstep,
   varying,
   vec3,
   vec4,
 } from 'three/tsl';
 import type { Air } from './air';
-import { SKYLIGHT, SUNLIGHT } from './land';
 
 type Colour = Node<'vec3'>;
 
@@ -32,6 +33,8 @@ export const plainOf = (material: Material) => stands.get(material) ?? material;
 
 const lookFrom = () => normalize(positionWorld.sub(cameraPosition));
 
+const farOff = () => positionWorld.sub(cameraPosition).length();
+
 /** Lights a colour by the sun and the sky, and fades it into the mist. */
 export function plainMaterial(
   air: Air,
@@ -40,37 +43,43 @@ export function plainMaterial(
 ) {
   const material = new MeshBasicNodeMaterial({ fog: false, side: options.side ?? FrontSide });
   const facing = max(dot(normalize(options.normal ?? normalWorldGeometry), air.sun), 0);
-  const sunshine = vec3(...SUNLIGHT).mul(options.sunlit ? facing.mul(options.sunlit) : facing);
-  const lit = colour.mul(sunshine.add(vec3(...SKYLIGHT)));
+  const sunshine = air.look.sunlight.mul(options.sunlit ? facing.mul(options.sunlit) : facing);
+  const lit = colour.mul(sunshine.add(air.look.skylight));
   const seen = options.glow ? lit.add(options.glow) : lit;
   if (options.position) material.positionNode = options.position;
-  material.colorNode = varying(mix(air.mist(lookFrom()), seen, air.clearness(positionWorld)));
+  const misty = mix(air.mist(lookFrom()), seen, air.clearness(positionWorld));
+  material.colorNode = varying(air.inCloud(misty, farOff()));
   return material;
 }
 
 export function plainLand(air: Air) {
   const cover = attribute<'vec4'>('cover', 'vec4');
   // The shares of rock, forest, snow and beach, as the lake's map of the valley mixes them.
-  let colour: Colour = mix(vec3(0.17, 0.17, 0.06), vec3(0.3, 0.25, 0.17), cover.w);
-  colour = mix(colour, vec3(0.21, 0.19, 0.17), cover.y);
-  colour = mix(colour, vec3(0.034, 0.06, 0.03), cover.x);
-  colour = mix(colour, vec3(0.72, 0.76, 0.84), cover.z);
+  const { look } = air;
+  let colour: Colour = mix(look.meadowPlain, look.beachAbove, cover.w);
+  colour = mix(colour, look.rockAbove, cover.y);
+  colour = mix(colour, look.forestPlain, cover.x);
+  const { y: height } = positionWorld;
+  colour = mix(colour, look.band, smoothstep(0, 0.6, sin(height.mul(0.1))).mul(cover.y).mul(look.bands));
+  colour = colour.mul(look.riverLight.mul(exp(height.div(-6))).add(1));
+  colour = mix(colour, look.snowAbove, cover.z);
   return plainMaterial(air, colour, { sunlit: attribute<'float'>('sunlit', 'float') });
 }
 
 export function plainWater(air: Air) {
   const material = new MeshBasicNodeMaterial({ fog: false, transparent: true });
-  const { patterns, clock } = air;
+  const { patterns, clock, look } = air;
   const deep = attribute<'float'>('deep', 'float');
-  const depths = mix(vec3(0.17, 0.185, 0.12), vec3(0.012, 0.062, 0.072), smoothstep(0, 5, deep));
+  const depths = mix(look.shallows, look.depths, smoothstep(0, 5, deep));
   const ripples = patterns.sample(positionWorld.xz.div(90).add(clock.mul(0.012))).g;
   // More of the sky shows the flatter it is looked at, and ripples break it up.
   const shine = varying(pow(lookFrom().y.abs().oneMinus(), 5));
   const mirrored = varying(air.mist(lookFrom()));
   const sun = varying(pow(max(dot(lookFrom().mul(vec3(1, -1, 1)), air.sun), 0), 40));
-  const glitter = vec3(1, 0.8, 0.52).mul(sun).mul(smoothstep(0.45, 0.65, ripples)).mul(1.5);
+  const glitter = look.glitter.mul(sun).mul(smoothstep(0.45, 0.65, ripples)).mul(1.5);
+  const seen = mix(varying(depths), mirrored, shine.mul(ripples.add(0.4)).clamp(0, 1)).add(glitter);
   material.colorNode = vec4(
-    mix(varying(depths), mirrored, shine.mul(ripples.add(0.4)).clamp(0, 1)).add(glitter),
+    air.inCloud(seen, varying(farOff())),
     varying(smoothstep(0.02, 1.1, deep)),
   );
   return material;
