@@ -721,7 +721,9 @@ export class World {
   }
 
   draw(renderer: WebGPURenderer, game: Game | null) {
+    const replaced = this.renderer !== renderer;
     this.renderer = renderer;
+    if (replaced) this.warmAgain();
     this.pose(game);
     if (this.simple) {
       if (this.post) {
