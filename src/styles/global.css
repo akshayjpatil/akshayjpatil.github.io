@@ -16,6 +16,19 @@ body {
   margin: 0;
 }
 
+/* Very large screens are read from further back, so everything grows with them. */
+@media screen and (min-width: 150rem) and (min-height: 68rem) {
+  html {
+    font-size: 125%;
+  }
+}
+
+@media screen and (min-width: 220rem) and (min-height: 112rem) {
+  html {
+    font-size: 175%;
+  }
+}
+
 h1,
 h2,
 h3,

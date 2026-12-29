@@ -100,7 +100,8 @@ const NARROW = '(max-width: 456px), (max-width: 972px) and (max-aspect-ratio: 91
   .stage {
     display: none;
     position: relative;
-    height: clamp(15rem, 48svh, 32rem);
+    /* A phone on its side keeps room below for the name. */
+    height: clamp(min(15rem, 60svh), 48svh, 32rem);
     overflow: hidden;
     /* Close to the picture's sky and lake, until that is here. */
     background: linear-gradient(#7fa9d4, #c9d8e4 52%, #5f7f86 60%, #24464d);
@@ -230,6 +231,26 @@ const NARROW = '(max-width: 456px), (max-width: 972px) and (max-aspect-ratio: 91
 
     .score {
       font-size: 1rem;
+    }
+  }
+
+  /* The narrowest screens, such as a folded phone. */
+  @media (max-width: 17rem) {
+    .bar {
+      gap: 0.25rem;
+      padding-inline: 0.5rem;
+    }
+
+    .score {
+      min-width: 2.5em;
+    }
+
+    .bar .gauges {
+      font-size: 0.625rem;
+    }
+
+    .bar button {
+      padding-inline: 0.625rem;
     }
   }
 
@@ -386,14 +407,6 @@ const NARROW = '(max-width: 456px), (max-width: 972px) and (max-aspect-ratio: 91
     [data-full] .title,
     [data-full] .panel > * {
       zoom: 1.35;
-    }
-  }
-
-  @media (min-width: 112rem) and (min-height: 60rem) {
-    [data-full] .bar,
-    [data-full] .title,
-    [data-full] .panel > * {
-      zoom: 1.75;
     }
   }
 
