@@ -21,6 +21,7 @@ Other commands:
 | `npm run preview` | Serve the built site |
 | `npm run test:e2e` | Run the browser tests |
 | `npm run og` | Redraw `public/og.png`, the link preview image |
+| `npm run poster` | Retake the still picture that shows while the game loads |
 
 ## Change what it says
 

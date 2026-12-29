@@ -13,7 +13,8 @@
     "check": "astro check",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "og": "node scripts/og-image.ts"
+    "og": "node scripts/og-image.ts",
+    "poster": "node scripts/poster.ts"
   },
   "dependencies": {
     "@fontsource-variable/martian-mono": "^6.0.1",
@@ -26,6 +27,7 @@
     "@playwright/test": "1.63.0",
     "@types/node": "^22.20.8",
     "@types/three": "^0.188.0",
+    "sharp": "^0.35.6",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   }
