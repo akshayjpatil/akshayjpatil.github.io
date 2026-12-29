@@ -96,7 +96,8 @@ export function heightAt(across: number, along: number) {
   return Math.min(height, 3 + Math.max(0, out - 42) * 0.55 + Math.max(0, out - 110) * 4);
 }
 
-export interface Land {
+/** The numbers alone, which can be handed over by a worker. */
+export interface LandNumbers {
   /** Three numbers for each corner: x, height, and distance along. */
   points: Float32Array;
   normals: Float32Array;
@@ -106,6 +107,9 @@ export interface Land {
   sunlit: Float32Array;
   /** The same land seen from above: red, green, blue and height. The lake mirrors it. */
   map: Float32Array;
+}
+
+export interface Land extends LandNumbers {
   groundAt(x: number, along: number): number;
   sunAt(x: number, along: number): number;
   /** How likely trees are, from 0 to 1. */
@@ -128,6 +132,33 @@ function columnOf(across: number) {
   }
   return low + clamp((across - spread[low]) / (spread[high] - spread[low]), 0, 1);
 }
+
+/** Reads one value for each corner at any place, blending between corners. */
+function read(values: Float32Array, size: number, offset: number, x: number, along: number) {
+  const wide = COLUMNS + 1;
+  const step = LOOP / ROWS;
+  const wrapped = ((along % LOOP) + LOOP) % LOOP;
+  const row = Math.min(Math.floor(wrapped / step), ROWS - 1);
+  const down = wrapped / step - row;
+  const place = columnOf(x - middle(wrapped));
+  const column = Math.min(Math.floor(place), COLUMNS - 1);
+  const right = place - column;
+  const at = (row * wide + column) * size + offset;
+  const below = at + wide * size;
+  return mix(
+    mix(values[at], values[at + size], right),
+    mix(values[below], values[below + size], right),
+    down,
+  );
+}
+
+/** Adds the ways to look a place up, which a worker cannot hand over. */
+export const readable = (numbers: LandNumbers): Land => ({
+  ...numbers,
+  groundAt: (x, along) => read(numbers.points, 3, 1, x, along),
+  sunAt: (x, along) => read(numbers.sunlit, 1, 0, x, along),
+  forestAt: (x, along) => read(numbers.cover, 4, 0, x, along),
+});
 
 /** Lets the page respond between two pieces of work. */
 const breathe = () => new Promise<void>((resolve) => setTimeout(resolve));
@@ -153,22 +184,6 @@ export async function buildLand(): Promise<Land> {
     }
   }
 
-  /** Reads one value for each corner at any place, blending between corners. */
-  const read = (values: Float32Array, size: number, offset: number, x: number, along: number) => {
-    const wrapped = ((along % LOOP) + LOOP) % LOOP;
-    const row = Math.min(Math.floor(wrapped / step), ROWS - 1);
-    const down = wrapped / step - row;
-    const place = columnOf(x - middle(wrapped));
-    const column = Math.min(Math.floor(place), COLUMNS - 1);
-    const right = place - column;
-    const at = (row * wide + column) * size + offset;
-    const below = at + wide * size;
-    return mix(
-      mix(values[at], values[at + size], right),
-      mix(values[below], values[below + size], right),
-      down,
-    );
-  };
   const groundAt = (x: number, along: number) => read(points, 3, 1, x, along);
 
   await breathe();
@@ -254,16 +269,7 @@ export async function buildLand(): Promise<Land> {
     }
   }
 
-  return {
-    points,
-    normals,
-    cover,
-    sunlit,
-    map,
-    groundAt,
-    sunAt: (x, along) => read(sunlit, 1, 0, x, along),
-    forestAt: (x, along) => read(cover, 4, 0, x, along),
-  };
+  return readable({ points, normals, cover, sunlit, map });
 }
 
 export interface Placed {

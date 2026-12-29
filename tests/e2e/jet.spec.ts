@@ -45,7 +45,9 @@ async function coloursShown(page: Page) {
   // The sky, away from the text and buttons.
   const { x, y, width, height } = (await stage(page).boundingBox())!;
   const clip = { x: x + width / 2, y: y + height * 0.2, width: width / 2, height: height * 0.4 };
-  const image = (await page.screenshot({ clip })).toString('base64');
+  // Without the still picture behind the game, which has colours of its own.
+  const style = '.poster { visibility: hidden }';
+  const image = (await page.screenshot({ clip, style })).toString('base64');
   return page.evaluate(async (data) => {
     const picture = new Image();
     picture.src = `data:image/png;base64,${data}`;
@@ -166,6 +168,21 @@ async function openPageSlowly(page: Page) {
   return release;
 }
 
+for (const [name, width] of [
+  ['narrow', 390],
+  ['wide', 1280],
+] as const) {
+  test(`the ${name} picture of the scene shows while the game loads`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openPageSlowly(page);
+    const poster = stage(page).locator('.poster');
+    const shown = () =>
+      poster.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth && image.currentSrc);
+    await expect.poll(shown).toContain(`opening-${name}`);
+    await expect(poster).toBeInViewport({ ratio: 1 });
+  });
+}
+
 test('a click before the game has loaded still starts it', async ({ page }) => {
   const release = await openPageSlowly(page);
   release();
@@ -193,11 +210,16 @@ test('an early click is forgotten when loading takes too long', async ({ page })
 });
 
 test('an early click gets an answer when the game cannot load', async ({ page }) => {
-  await page.route(/\/_astro\/play\.[^/]+\.js$/, (route) => route.abort());
-  // Hold back the automatic load, so that the click comes first.
-  await page.addInitScript(() => Object.assign(window, { requestIdleCallback: () => 0 }));
+  // The click comes first, and then the load fails.
+  let fail = () => {};
+  const clicked = new Promise<void>((resolve) => (fail = resolve));
+  await page.route(/\/_astro\/play\.[^/]+\.js$/, async (route) => {
+    await clicked;
+    await route.abort();
+  });
   await page.goto('/');
   await start(page).click();
+  fail();
   const line = stage(page).getByText('The jet game could not load.');
   await expect(line).toBeVisible();
   await expect(line).toHaveAttribute('aria-live', 'polite');

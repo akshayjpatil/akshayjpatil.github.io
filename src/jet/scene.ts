@@ -14,12 +14,13 @@ import { speedAt, type Game, type GameEvent } from '../lib/jet';
 import { createAir } from './air';
 import { Effects } from './effects';
 import { createGround, LENGTH, LENGTHS } from './ground';
-import { buildLand, LOOP, middle, plant, SKYLIGHT, slant, SUN, SUNLIGHT } from './land';
+import { LOOP, middle, SKYLIGHT, slant, SUN, SUNLIGHT } from './land';
 import { clamp, mix, smooth } from './noise';
 import { createPlanes, ENGINE, MOST_ENEMIES, WING_TIP } from './planes';
 import { plainOf } from './plain';
 import { createPlants, SHADOW_LAYER } from './plants';
 import type { Post } from './post';
+import type { FirstSurvey } from './survey';
 
 /** Metres a second at take-off. The valley goes by slower than the enemies come. */
 const FLYING_SPEED = 92;
@@ -99,13 +100,10 @@ export class World {
   }
 
   /** Makes everything, stopping often so that the page can respond. */
-  static async build() {
+  static async build(surveyed: FirstSurvey) {
     const breathe = () => new Promise<void>((resolve) => setTimeout(resolve));
-    const land = await buildLand();
-    await breathe();
-    const planting = plant(land);
-    await breathe();
-    const air = createAir();
+    const [{ land, planting }, patterns] = await surveyed;
+    const air = createAir(patterns);
     await breathe();
     const ground = createGround(land, air);
     await breathe();
