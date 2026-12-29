@@ -27,6 +27,10 @@ const SLOW_MS = 40;
 const FRAMES_TO_JUDGE = 45;
 /** Judges a very slow graphics card sooner. */
 const MS_TO_JUDGE = 1500;
+/** Slower than this, it is not worth trying anything between the full world and the plain one. */
+const HOPELESS_MS = 250;
+/** The longest rest between two pictures that a processor draws. */
+const MOST_REST_MS = 200;
 /** A GPU that is lost this many times within the period is not worth asking for again. */
 const MAX_LOSSES = 3;
 const LOSS_PERIOD_MS = 60_000;
@@ -74,6 +78,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   let inView = true;
   let frame = 0;
   let last = 0;
+  let resting = false;
   let recovering = false;
   let closed = false;
   /** When the idle scene comes to rest. Set by its first frame. */
@@ -87,6 +92,8 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     to: { x: number; y: number };
   } | null = null;
   let judged = { frames: 0, ms: 0 };
+  /** Whether the graphics card has been seen to keep up. */
+  let quick = false;
 
   function setState(next: State) {
     state = next;
@@ -132,15 +139,39 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
 
   /** Asks less of a graphics card that cannot keep up: first fewer pixels, then a simpler world. */
   function judge(ms: number) {
-    if (!ms) return;
+    if (!ms || world.isPlain) return;
     judged.frames++;
     judged.ms += ms;
-    if (judged.frames < 4 || (judged.frames < FRAMES_TO_JUDGE && judged.ms < MS_TO_JUDGE)) return;
-    if (judged.ms / judged.frames > SLOW_MS && !renderer.ease(1)) {
-      if (world.simple) renderer.ease(0.5);
+    if (judged.frames < 2 || (judged.frames < FRAMES_TO_JUDGE && judged.ms < MS_TO_JUDGE)) return;
+    const average = judged.ms / judged.frames;
+    quick = average <= SLOW_MS;
+    if (average > HOPELESS_MS) goPlain();
+    else if (average > SLOW_MS && !renderer.ease(1)) {
+      if (world.simple && !renderer.ease(0.5)) goPlain();
       world.simple = true;
     }
     judged = { frames: 0, ms: 0 };
+  }
+
+  /** For a processor that has to do the drawing, or a graphics card that is no faster. */
+  function goPlain() {
+    world.makePlain();
+    while (renderer.ease(0.5));
+  }
+
+  /**
+   * Waits for the last picture, because pictures that queue up would keep the
+   * rest of the page from responding. A processor then rests for as long as the
+   * picture kept it busy.
+   */
+  async function rest() {
+    resting = true;
+    const from = performance.now();
+    await Promise.race([renderer.drawn().catch(() => {}), renderer.lost]);
+    const wait = world.isPlain ? Math.min(performance.now() - from, MOST_REST_MS) : 0;
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    resting = false;
+    run(false);
   }
 
   function tick(now: number) {
@@ -167,13 +198,14 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
       sinceCrash += dt;
       if (sinceCrash > CRASH_SECONDS) finish(game);
     }
-    run();
+    if (world.isPlain || !quick) void rest();
+    else run();
   }
 
-  function run() {
-    if (frame || !shouldRun()) return;
-    // The first step after a rest covers no time.
-    if (performance.now() - last > 100) last = performance.now();
+  function run(afresh = true) {
+    if (frame || resting || !shouldRun()) return;
+    // The first step after a stop covers no time.
+    if (afresh && performance.now() - last > 100) last = performance.now();
     frame = requestAnimationFrame(tick);
   }
 
@@ -345,6 +377,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
         renderer.close();
         renderer = await createRenderer(canvas);
         recovering = false;
+        if (renderer.software) world.makePlain();
         fit();
         watch();
         run();
@@ -358,6 +391,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
 
   watch();
   setState('idle');
+  if (renderer.software) world.makePlain();
   fit();
   await world.prepare(renderer.three);
   draw();

@@ -35,6 +35,7 @@ import {
   smoothstep,
   texture,
   uniform,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -42,6 +43,7 @@ import {
 import type { Node } from 'three/webgpu';
 import { SUN } from './land';
 import { noise } from './noise';
+import { setPlain } from './plain';
 
 const NOISE_SIZE = 256;
 
@@ -187,8 +189,18 @@ export function createAir() {
     const clip = cameraProjectionMatrix.mul(vec4(turned, 1));
     return vec4(clip.xy, clip.w.mul(0.999999), clip.w);
   })();
+  // The same without its clouds, for `plain.ts`.
+  const clearSky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, fog: false });
+  clearSky.vertexNode = material.vertexNode;
+  clearSky.colorNode = Fn(() => {
+    const ray = normalize(positionLocal).toVar();
+    const near = max(dot(ray, sun), 0);
+    const colour = mix(mix(horizonAway, upper, smoothstep(0.05, 0.26, ray.y)), zenith, smoothstep(0.1, 0.8, ray.y));
+    return mix(varying(mist(positionLocal)), colour, smoothstep(0, 0.12, ray.y)).add(glow.mul(pow(near, 24)));
+  })();
   const dome = new Mesh(new SphereGeometry(1, 32, 16), material);
   dome.frustumCulled = false;
+  setPlain(material, clearSky);
   // After the land, so that only the sky that shows is worked out.
   dome.renderOrder = 10;
 

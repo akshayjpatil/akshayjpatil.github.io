@@ -34,6 +34,7 @@ import type { Air } from './air';
 import { LENGTH, shadeBy } from './ground';
 import { LOOP, middle, type Land, type Placed, type Planting } from './land';
 import { noise, randomFrom } from './noise';
+import { plainMaterial, setPlain } from './plain';
 
 /** Collects triangles with a shade for each corner. */
 class Shape {
@@ -181,6 +182,14 @@ function plantMaterial(air: Air, low: Rgb, high: Rgb, options: { sways?: boolean
       .mul(options.through);
   }
   shadeBy(material, kind.w);
+  const point = turned(positionGeometry.mul(spot.w)).add(spot.xyz);
+  const plain = plainMaterial(air, material.colorNode as Node<'vec3'>, {
+    sunlit: kind.w,
+    normal,
+    position: point,
+    side: material.side,
+  });
+  setPlain(material, plain);
   return material;
 }
 
@@ -295,6 +304,7 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
   const stone = plantMaterial(air, [0.13, 0.125, 0.12], [0.31, 0.28, 0.25]);
   const painted = new MeshLambertNodeMaterial({ vertexColors: true, side: DoubleSide });
   shadeBy(painted, float(1));
+  setPlain(painted, plainMaterial(air, attribute<'vec3'>('color', 'vec3'), { side: DoubleSide }));
   const shapes = {
     conifers: [conifer(5, 6), conifer(3, 3)],
     broadleaves: [broadleaf(1), broadleaf(0)],
@@ -342,11 +352,11 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
     built.receiveShadow = true;
     return {
       meshes: [...fine, ...coarse, ...shadowsOnly, bushes, built],
-      /** Fine shapes nearby and plain ones far away. Only what is near casts a shadow. */
-      setFine(isFine: boolean, isFar: boolean) {
+      /** Fine shapes nearby, plain ones far away, and none where it is bare. Only what is near casts a shadow. */
+      setFine(isFine: boolean, isFar: boolean, isBare = false) {
         for (const mesh of [...fine, ...shadowsOnly, bushes]) mesh.visible = isFine;
         for (const mesh of coarse) {
-          mesh.visible = !isFine;
+          mesh.visible = !isFine && !isBare;
           // Mist hides that the farthest woods are thinner.
           mesh.geometry.instanceCount = Math.ceil(mesh.userData.count * (isFar ? 0.55 : 1));
         }

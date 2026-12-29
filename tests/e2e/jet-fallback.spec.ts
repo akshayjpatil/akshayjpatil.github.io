@@ -26,7 +26,6 @@ for (const [name, hasWebGpu] of [
   ['without WebGPU', false],
 ] as const) {
   test(`${name} the game is played with WebGL 2`, async ({ page }) => {
-    if (page.viewportSize()!.width > 640) await page.setViewportSize({ width: 640, height: 480 });
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => {

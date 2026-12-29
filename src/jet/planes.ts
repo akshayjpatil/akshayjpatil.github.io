@@ -37,6 +37,7 @@ import {
 } from 'three/tsl';
 import type { EnemyKind } from '../lib/jet';
 import type { Air } from './air';
+import { plainMaterial, setPlain } from './plain';
 
 interface Finish {
   colour: number;
@@ -349,6 +350,9 @@ function paint(air: Air, burn: Node<'float'>, flash?: Node<'float'>) {
     // Enemies keep some of their own colour in shade and mist, so that they can be seen in time.
     return flash ? light.add(tone.mul(0.7)).add(vec3(1.6, 1.2, 0.7).mul(flash)) : light;
   })();
+  const own = flash ? tone.mul(0.7).add(vec3(1.6, 1.2, 0.7).mul(flash)) : tone.mul(0.12);
+  const glow = own.add(tone.mul(finish.z).mul(burn));
+  setPlain(material, plainMaterial(air, tone, { normal: normalWorld, glow }));
   return material;
 }
 

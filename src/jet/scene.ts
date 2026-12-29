@@ -2,6 +2,7 @@
 import {
   DirectionalLight,
   HemisphereLight,
+  Mesh,
   Color,
   Object3D,
   PerspectiveCamera,
@@ -16,6 +17,7 @@ import { createGround, LENGTH, LENGTHS } from './ground';
 import { buildLand, LOOP, middle, plant, SKYLIGHT, slant, SUN, SUNLIGHT } from './land';
 import { clamp, mix, smooth } from './noise';
 import { createPlanes, ENGINE, MOST_ENEMIES, WING_TIP } from './planes';
+import { plainOf } from './plain';
 import { createPlants, SHADOW_LAYER } from './plants';
 
 /** Metres a second at take-off. The valley goes by slower than the enemies come. */
@@ -37,6 +39,8 @@ const SIGHT = [1.5, 1.6, 1.6] as const;
 export class World {
   /** Leaves out what is fine and near, and the shadows, for a slow graphics card. */
   simple = false;
+  /** Draws every material's plain stand-in. */
+  private plain = false;
   readonly effects = new Effects();
   readonly camera = new PerspectiveCamera(45, 1, 0.5, 14000);
   private readonly scene = new Scene();
@@ -98,6 +102,20 @@ export class World {
     const plants = createPlants(land, planting, air);
     await breathe();
     return new World(air, ground, plants, createPlanes(air));
+  }
+
+  /** Draws what a processor can, for good, because nothing better is left to draw with. */
+  makePlain() {
+    if (this.plain) return;
+    this.plain = this.simple = true;
+    this.sun.castShadow = false;
+    this.scene.traverse((thing) => {
+      if (thing instanceof Mesh) thing.material = plainOf(thing.material);
+    });
+  }
+
+  get isPlain() {
+    return this.plain;
   }
 
   /** Has the graphics card get everything ready, so that the first frames are not late. */
@@ -279,14 +297,14 @@ export class World {
   }
 
   private poseValley() {
-    const { camera, sun, ground, plants, simple } = this;
+    const { camera, sun, ground, plants, simple, plain } = this;
     const first = Math.floor(-camera.position.z / LENGTH);
     for (let ahead = 0; ahead < LENGTHS; ahead++) {
       const place = first + ahead;
       const index = ((place % LENGTHS) + LENGTHS) % LENGTHS;
       ground.lengths[index].group.position.z = -place * LENGTH;
       ground.lengths[index].setFine(ahead < 2 && !simple);
-      plants[index].setFine(ahead < 2 && !simple, ahead > (simple ? 1 : 3));
+      plants[index].setFine(ahead < 2 && !simple, ahead > (simple ? 1 : 3), plain && ahead > 3);
     }
     ground.peaks.position.set(camera.position.x, 0, camera.position.z);
 

@@ -33,12 +33,14 @@ import {
   smoothstep,
   texture,
   transformNormalToView,
+  varying,
   vec2,
   vec3,
 } from 'three/tsl';
 import type { Node } from 'three/webgpu';
 import type { Air } from './air';
 import { COLUMNS, HALF_WIDTH, LOOP, MAP_COLUMNS, ROWS, SUN, SUNLIGHT, SKYLIGHT, type Land } from './land';
+import { plainLand, plainWater, setPlain } from './plain';
 import { clamp, mix as blend, noise, smooth } from './noise';
 
 /** The valley is drawn in this many lengths, so that those out of view cost nothing. */
@@ -185,7 +187,8 @@ function waterMaterial(air: Air, map: DataTexture) {
 }
 
 /** Peaks beyond the valley. They keep their distance, as distant things seem to. */
-function farPeaks({ patterns, mist }: Air) {
+function farPeaks(air: Air) {
+  const { patterns, mist } = air;
   const across = 150;
   const rings = 9;
   const points: number[] = [];
@@ -229,6 +232,14 @@ function farPeaks({ patterns, mist }: Air) {
     const clear = smoothstep(150, 1700, height).mul(0.36);
     return mix(mist(ray), lit, clear);
   })();
+  const plain = new MeshBasicNodeMaterial({ fog: false });
+  plain.colorNode = Fn(() => {
+    const facing = max(dot(normalWorldGeometry, vec3(SUN.x, SUN.y, SUN.z)), 0);
+    const lit = colour(0.55, 0.6, 0.67).mul(vec3(...SUNLIGHT).mul(facing).add(vec3(...SKYLIGHT)));
+    const clear = smoothstep(150, 1700, positionWorld.y).mul(0.36);
+    return varying(mix(mist(normalize(positionWorld.sub(cameraPosition))), lit, clear));
+  })();
+  setPlain(material, plain);
   const mesh = new Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.renderOrder = 5;
@@ -299,6 +310,8 @@ export function createGround(land: Land, air: Air) {
 
   const landSurface = landMaterial(air);
   const waterSurface = waterMaterial(air, map);
+  setPlain(landSurface, plainLand(air));
+  setPlain(waterSurface, plainWater(air));
 
   const lengths = Array.from({ length: LENGTHS }, (_, index) => {
     const group = new Group();

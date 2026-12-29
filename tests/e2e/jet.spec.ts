@@ -15,11 +15,6 @@ test.use({
   },
 });
 
-// A processor is slow at this, so a wide stage is drawn smaller than it would be.
-test.beforeEach(async ({ page }) => {
-  if (page.viewportSize()!.width > 640) await page.setViewportSize({ width: 640, height: 480 });
-});
-
 const stage = (page: Page) => page.getByRole('region', { name: 'Fighter jet game' });
 const canvas = (page: Page) => page.getByRole('application');
 const button = (page: Page, name: string) => stage(page).getByRole('button', { name });
@@ -86,8 +81,7 @@ async function openPage(page: Page) {
     };
   });
   await page.goto('/');
-  // Until the first picture, which the processor takes long to get ready for.
-  await expect(stage(page)).toHaveAttribute('data-ready', '', { timeout: 45_000 });
+  await expect(stage(page)).toHaveAttribute('data-ready', '');
   return errors;
 }
 
@@ -377,7 +371,42 @@ test('the game goes on with WebGL 2 when WebGPU does not come back', async ({ pa
   const score = page.locator('[data-jet-score]');
   const before = await score.textContent();
   await expect(score).not.toHaveText(before!);
-  await expect.poll(() => coloursShown(page), { timeout: 60_000 }).toBeGreaterThan(400);
+  await expect.poll(() => coloursShown(page)).toBeGreaterThan(400);
+});
+
+test('a graphics card that is too slow gets the plain world, and the page still responds', async ({ page }) => {
+  test.setTimeout(120_000);
+  // The processor passes for a graphics card here, so it gets the full world at first.
+  await page.addInitScript(() => {
+    Object.defineProperties(GPUAdapterInfo.prototype, {
+      isFallbackAdapter: { get: () => false },
+      architecture: { get: () => 'some-gpu' },
+    });
+  });
+  await page.goto('/');
+  await expect(stage(page)).toHaveAttribute('data-ready', '', { timeout: 60_000 });
+  await start(page).click({ timeout: 30_000 });
+  const pixelsAcross = () =>
+    stage(page)
+      .locator('canvas')
+      .evaluate((canvas: HTMLCanvasElement) => canvas.width / canvas.clientWidth);
+  await expect.poll(pixelsAcross, { timeout: 60_000 }).toBeCloseTo(0.5, 1);
+  const score = page.locator('[data-jet-score]');
+  const before = await score.textContent();
+  await expect(score).not.toHaveText(before!);
+  await button(page, 'Quit').click();
+  await expectState(page, 'idle');
+});
+
+test('WebGL 2 takes over when WebGPU has a graphics card but does not start', async ({ page }) => {
+  await page.addInitScript(() => {
+    GPUAdapter.prototype.requestDevice = () => Promise.reject(new Error('No device'));
+  });
+  await page.goto('/');
+  await expect(stage(page)).toHaveAttribute('data-ready', '');
+  await start(page).click();
+  await expect(page.locator('[data-jet-score]')).not.toHaveText('0');
+  await expect.poll(() => coloursShown(page)).toBeGreaterThan(400);
 });
 
 test('a graphics device that keeps getting lost is given up', async ({ page }) => {
