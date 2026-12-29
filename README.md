@@ -28,7 +28,7 @@ All the text on the home page is in `src/data/profile.ts`: the name, the introdu
 
 After changing the name or the introduction, run `npm run og` to redraw the preview image.
 
-The fighter jet game at the top of the home page is drawn with WebGPU and appears only in browsers that have it: its rules are in `src/lib/jet.ts` and its drawing code is in `src/jet/`.
+The fighter jet game at the top of the home page is made with [three.js](https://threejs.org). It is drawn with WebGPU, or with WebGL 2 in browsers without it, and stays hidden if neither works. Its rules are in `src/lib/jet.ts`. The valley, the jets and everything else you see are made by the code in `src/jet/`, with no model, picture or sound files.
 
 Do not add a phone number or an email address anywhere in `src/` or `public/`.
 

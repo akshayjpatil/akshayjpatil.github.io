@@ -1,258 +1,367 @@
-import { playerX, speedAt, type Game, type GameEvent } from '../lib/jet';
-import { Effects, Shape, type Paint } from './effects';
-import { nozzles, turn } from './mesh';
-import type { Layers, Renderer, Rgb, View } from './renderer';
+/** The world as it is seen: where the jet, the enemies, the valley and the camera are. */
+import {
+  DirectionalLight,
+  HemisphereLight,
+  Color,
+  Object3D,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+  type WebGPURenderer,
+} from 'three/webgpu';
+import { speedAt, type Game, type GameEvent } from '../lib/jet';
+import { createAir } from './air';
+import { Effects } from './effects';
+import { createGround, LENGTH, LENGTHS } from './ground';
+import { buildLand, LOOP, middle, plant, SKYLIGHT, slant, SUN, SUNLIGHT } from './land';
+import { clamp, mix, smooth } from './noise';
+import { createPlanes, ENGINE, MOST_ENEMIES, WING_TIP } from './planes';
+import { createPlants, SHADOW_LAYER } from './plants';
 
-const PLAYER_SCALE = 14;
-const ENEMY_SCALE = 12.5;
-/** Seconds to fly between the idle pose and the game. */
-const ENTRY = 1.1;
+/** Metres a second at take-off. The valley goes by slower than the enemies come. */
+const FLYING_SPEED = 92;
+const IDLE_SPEED = 55;
+/** A good place to be seen before the first flight: a lake with an island ahead. */
+const FIRST_VIEW = 190;
+const SHADOW_REACH = 175;
+const SHADOW_SIZE = 1024;
+/** Behind the jet, and above it. */
+const CHASE = { back: 25, up: 5.6, ahead: 90 };
 
-const mix = (a: Rgb, b: Rgb, t: number) => a.map((v, i) => v + (b[i] - v) * t) as Rgb;
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const ease = (t: number) => t * t * (3 - 2 * t);
-const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
+const TRACER = [0.35, 5, 4.2] as const;
+const SHOT = [5, 0.55, 0.12] as const;
+const AFTERBURNER = [3.4, 1.3, 0.5] as const;
+const VAPOUR = [0.9, 0.95, 1] as const;
+const SIGHT = [1.5, 1.6, 1.6] as const;
 
-interface Metal {
-  light: Rgb;
-  shadow: Rgb;
-  accent: Rgb;
-}
-
-export interface Theme extends Paint, Pick<View, 'dark' | 'paper' | 'ink' | 'teal'> {
-  player: Metal;
-  enemy: Metal;
-}
-
-/** Reads the site's colour tokens as they are now, in light or dark. */
-export function readTheme(): Theme {
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string): Rgb => {
-    const hex = style.getPropertyValue(name).trim().slice(1);
-    const pairs = hex.length === 3 ? [...hex].map((c) => c + c) : hex.match(/../g)!;
-    return pairs.slice(0, 3).map((pair) => parseInt(pair, 16) / 255) as Rgb;
-  };
-  const paper = token('--paper');
-  const ink = token('--ink');
-  const teal = token('--teal');
-  const amber = token('--amber');
-  const plum = token('--plum');
-  const dark = paper[0] + paper[1] + paper[2] < 1.5;
-  // The amber at full brightness, so that fire glows on a pale sky too.
-  const flame = amber.map((v) => (v / Math.max(...amber)) ** (dark ? 1.8 : 1)) as Rgb;
-  const [bright, deep] = dark ? [ink, paper] : [paper, ink];
-  return {
-    dark,
-    paper,
-    ink,
-    teal,
-    flame,
-    spark: mix(flame, [1, 1, 1], 0.4),
-    smoke: dark ? mix(paper, ink, 0.3) : mix(paper, ink, 0.42),
-    player: {
-      light: dark ? bright : mix(deep, bright, 0.5),
-      shadow: dark ? mix(bright, deep, 0.62) : deep,
-      accent: dark ? teal : mix(teal, [0, 0.9, 0.8], 0.35),
-    },
-    enemy: {
-      light: dark ? plum : mix(plum, bright, 0.3),
-      shadow: dark ? mix(plum, deep, 0.7) : mix(plum, [0, 0, 0], 0.45),
-      accent: flame,
-    },
-  };
-}
-
-interface Pose {
-  x: number;
-  y: number;
-  scale: number;
-  roll: number;
-  pitch: number;
-}
-
-/** Everything that is drawn: the player's jet, what it meets, and the effects. */
-export class Scene {
+export class World {
+  /** Leaves out what is fine and near, and the shadows, for a slow graphics card. */
+  simple = false;
   readonly effects = new Effects();
-  theme = readTheme();
-  private time = 0;
-  private scroll = 0;
-  private speed = 0.55;
-  /** 0 in the idle pose, 1 in the game. */
-  private entry = 0;
+  readonly camera = new PerspectiveCamera(45, 1, 0.5, 14000);
+  private readonly scene = new Scene();
+  private readonly sun = new DirectionalLight();
+  private readonly helper = new Object3D();
+  /** How far up the valley the jet is. It goes back to the start at the end of the loop. */
+  private along = FIRST_VIEW;
+  private player = { x: 0, y: 19, vx: 0, vy: 0 };
   private roll = 0;
   private pitch = 0;
-  private trail = 0;
-  /** Set after a crash, until the next flight. */
-  private wrecked = false;
+  /** 0 is the view before a flight, and 1 is the view from behind the jet. */
+  private chase = 0;
+  private shake = 0;
+  private seconds = 0;
+  private hidden = false;
+  private smokeIn = 0;
+  private splashIn = 0;
+  private trails: { left: Vector3; right: Vector3; strength: number }[] = [];
+  private narrow = false;
 
-  constructor(private readonly calm: boolean) {}
+  private constructor(
+    private readonly air: ReturnType<typeof createAir>,
+    private readonly ground: ReturnType<typeof createGround>,
+    private readonly plants: ReturnType<typeof createPlants>,
+    private readonly planes: ReturnType<typeof createPlanes>,
+  ) {
+    const { scene, sun } = this;
+    scene.fogNode = air.fog;
+    sun.color.setRGB(...SUNLIGHT);
+    sun.intensity = Math.PI;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
+    sun.shadow.camera.layers.enable(SHADOW_LAYER);
+    sun.shadow.radius = 1.5;
+    sun.shadow.bias = -0.0006;
+    const reach = { left: -SHADOW_REACH, right: SHADOW_REACH, top: SHADOW_REACH, bottom: -SHADOW_REACH };
+    Object.assign(sun.shadow.camera, reach, { near: 10, far: 900 });
+    const sky = new HemisphereLight(new Color(...SKYLIGHT), new Color(0.2, 0.19, 0.13), Math.PI);
+    scene.add(sun, sun.target, sky, air.dome, ground.peaks);
+    ground.lengths.forEach(({ group }, index) => {
+      group.add(...plants[index].meshes);
+      scene.add(group);
+    });
+    scene.add(planes.player, ...Object.values(planes.enemies).map(({ mesh }) => mesh), this.effects.mesh);
+    planes.player.rotation.order = this.helper.rotation.order = 'YXZ';
+  }
 
-  /** Clears the last flight away. */
+  /** Makes everything, stopping often so that the page can respond. */
+  static async build() {
+    const breathe = () => new Promise<void>((resolve) => setTimeout(resolve));
+    const land = await buildLand();
+    await breathe();
+    const planting = plant(land);
+    await breathe();
+    const air = createAir();
+    await breathe();
+    const ground = createGround(land, air);
+    await breathe();
+    const plants = createPlants(land, planting, air);
+    await breathe();
+    return new World(air, ground, plants, createPlanes(air));
+  }
+
+  /** Has the graphics card get everything ready, so that the first frames are not late. */
+  async prepare(renderer: WebGPURenderer) {
+    this.pose(null);
+    await renderer.compileAsync(this.scene, this.camera);
+  }
+
+  /** Back to the view before a flight. */
   rest() {
     this.effects.clear();
-    this.wrecked = false;
+    this.trails = [];
+    this.shake = 0;
+    this.hidden = false;
   }
 
-  private paintEvents(game: Game, events: GameEvent[]) {
-    const { effects, theme } = this;
+  resize(width: number, height: number) {
+    const { camera } = this;
+    camera.aspect = width / height;
+    // A wide stage sees far to both sides, and a narrow one still sees both sides of the lake.
+    const across = Math.tan((62 * Math.PI) / 360) / camera.aspect;
+    camera.fov = clamp((Math.atan(across) * 360) / Math.PI, 37, 60);
+    this.narrow = camera.aspect < 1.9;
+    camera.updateProjectionMatrix();
+  }
+
+  /** Where something in the valley is drawn. `z` is metres ahead of the jet. */
+  private place(x: number, y: number, z: number, into = new Vector3()) {
+    const along = this.along + z;
+    return into.set(middle(along) + x, y, -along);
+  }
+
+  advance(dt: number, game: Game | null, events: GameEvent[], calm: boolean) {
+    this.seconds += dt;
+    this.air.clock.value = this.seconds;
+    const flying = game !== null && !game.over;
+    const wanted = game ? FLYING_SPEED * Math.sqrt(speedAt(game.time)) : IDLE_SPEED;
+    const speed = game?.over ? wanted * 0.25 : wanted;
+
+    this.along += speed * dt;
+    let shift = 0;
+    if (this.along >= LOOP) {
+      this.along -= LOOP;
+      shift = LOOP;
+      for (const { left, right } of this.trails) {
+        left.z += LOOP;
+        right.z += LOOP;
+      }
+    }
+    this.effects.advance(dt, shift);
+
+    const { player } = this;
+    const before = { ...player };
+    if (game) {
+      const { x, y, vx, vy } = game.player;
+      Object.assign(player, { vx, vy });
+      // From the idle pose, slide over to where the game has the jet.
+      const catchUp = calm ? 1 : clamp(this.chase * 1.2, 0, 1) ** 2;
+      player.x = mix(before.x, x, catchUp);
+      player.y = mix(before.y, y, catchUp);
+    } else {
+      const ease = calm ? 1 : 1 - Math.exp(-dt * 1.6);
+      const [x, y] = [Math.sin(this.seconds * 0.5) * 2.2, 19 + Math.sin(this.seconds * 0.8) * 0.9];
+      player.x = mix(player.x, x, ease);
+      player.y = mix(player.y, y, ease);
+      player.vx = player.vy = 0;
+    }
+    this.chase = calm ? Number(!!game) : clamp(this.chase + (game ? dt / 1.1 : -dt / 1.5), 0, 1);
+
+    // Lean into the valley's turns and into the player's own.
+    const turning = (slant(this.along + 30) - slant(this.along - 30)) * 1.9;
+    const ease = 1 - Math.exp(-dt * 7);
+    this.roll = mix(this.roll, clamp(-player.vx * 0.024 - turning, -1.15, 1.15), ease);
+    this.pitch = mix(this.pitch, clamp(player.vy * 0.0085, -0.4, 0.4), ease);
+    this.shake = calm ? 0 : Math.max(0, this.shake - dt * 2.2);
+
+    const at = new Vector3();
     for (const event of events) {
-      const { x, y } = event;
-      if (event.type === 'tracer') {
-        effects.add({ shape: Shape.puff, x, y, color: theme.spark, size: 3.4, life: 0.06, glow: 0.4 });
-      } else if (event.type === 'shot') {
-        effects.add({ shape: Shape.puff, x, y, color: theme.spark, size: 6, life: 0.12, glow: 0.3 });
-      } else if (event.type === 'spark') {
-        for (let i = 0; i < 3; i++) {
-          effects.spark(x, y, 0, Math.PI + (Math.random() - 0.5) * 2, 40 + Math.random() * 60, theme);
-        }
-      } else if (event.type === 'kill') {
-        const size = event.kind === 'gunner' ? 1.25 : 1;
-        effects.explode(x, y, -30 * speedAt(game.time), size, theme.enemy.light, theme);
-        effects.shake = Math.max(effects.shake, 0.22);
-      } else if (event.type === 'hurt') {
-        effects.shake = 1;
-        effects.explode(x + 6, y, 0, 0.6, theme.player.light, theme);
-      } else {
-        this.wrecked = true;
-        effects.explode(x, y, 12, 1.9, theme.player.light, theme);
+      this.place(event.x, event.y, event.z, at);
+      if (event.type === 'spark') this.effects.spark(at);
+      if (event.type === 'kill') this.effects.explode(at, 40, event.kind === 'gunner' ? 1.4 : 1);
+      if (event.type === 'hurt') {
+        this.effects.spark(at);
+        this.shake = calm ? 0 : 1;
+      }
+      if (event.type === 'over') {
+        this.effects.explode(at, -30, 1.3);
+        this.hidden = true;
       }
     }
-  }
 
-  advance(dt: number, game: Game | null, events: GameEvent[]) {
-    this.time += dt;
-    this.entry = clamp(this.entry + (game ? dt : -dt) / ENTRY, 0, 1);
-    const cruising = game ? 1.35 * speedAt(game.time) : 0.42;
-    this.speed += (cruising * (this.calm ? 0.4 : 1) - this.speed) * Math.min(1, dt * 1.6);
-    this.scroll += this.speed * 34 * dt;
-
-    const vy = game ? game.player.vy : 0;
-    this.roll += (clamp(vy / 92, -1.3, 1.3) * -0.62 - this.roll) * Math.min(1, dt * 9);
-    this.pitch += (clamp(vy / 92, -1.3, 1.3) * 0.2 - this.pitch) * Math.min(1, dt * 9);
-
-    if (game) this.paintEvents(game, events);
-    this.effects.advance(dt);
-    if (game && !this.wrecked) this.leaveTrail(game, dt);
-  }
-
-  /** Damage smokes. Hard turns pull vapour off the wingtips. */
-  private leaveTrail(game: Game, dt: number) {
-    const { x, y, vy } = game.player;
-    this.trail += dt;
-    if (this.trail < 0.03 || this.entry < 1) return;
-    this.trail = 0;
-    const drift = -60 * this.speed;
-    if (game.hulls < 3) {
-      this.effects.add({
-        shape: Shape.puff, layer: 'back', x: x - 11, y: y + 1, vx: drift, vy: 5 + Math.random() * 6,
-        color: this.theme.smoke, size: 2.2, grow: 8, life: 0.7, alpha: game.hulls === 1 ? 0.75 : 0.35,
-      });
+    if (flying && game.hulls < 2 && (this.smokeIn -= dt) <= 0) {
+      this.smokeIn = 0.05;
+      this.effects.trail(this.onJet(-1, 0.2, 5, at));
     }
-    if (Math.abs(vy) > 55) {
-      for (const side of [-1, 1]) {
-        const [dx, dy] = turn([-0.55, 0, 0.86 * side], this.roll, this.pitch, 1);
-        this.effects.add({
-          shape: Shape.puff, layer: 'back', x: x + dx * PLAYER_SCALE - 2, y: y + dy * PLAYER_SCALE,
-          vx: drift, color: this.theme.dark ? this.theme.ink : [1, 1, 1],
-          size: 1.1, stretch: 2.6, grow: 1.5, life: 0.35, alpha: 0.55,
-        });
-      }
+    // Water kicked up by flying low.
+    if (flying && player.y < 13 && (this.splashIn -= dt) <= 0) {
+      this.splashIn = 0.035;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      this.effects.splash(this.place(player.x + side * 3, 0.4, -9, at), side);
+    }
+
+    const pull = clamp(Math.abs(this.roll) * 1.3 + Math.abs(this.pitch) * 1.6 - 0.35, 0, 1);
+    this.pose(game);
+    if (!this.hidden && dt > 0) {
+      const [x, y, z] = WING_TIP;
+      this.trails.push({ left: this.onJet(-x, y, z), right: this.onJet(x, y, z), strength: pull });
+      if (this.trails.length > 16) this.trails.shift();
+    } else {
+      this.trails.shift();
     }
   }
 
-  private pose(width: number, game: Game | null): Pose {
-    const t = ease(this.entry);
-    const sway = this.calm ? 0 : 1;
-    const x = lerp(width < 200 ? width * 0.56 : width * 0.55, playerX(width), t);
-    const y = lerp(61 + Math.sin(this.time * 0.9) * 1.6 * sway, game?.player.y ?? 48, t);
-    return {
-      x,
-      y,
-      scale: lerp(Math.min(35, width * 0.21), PLAYER_SCALE, t),
-      roll: lerp(0.3 + Math.sin(this.time * 0.6) * 0.09 * sway, 0.22 + this.roll, t),
-      pitch: lerp(0.13 + Math.sin(this.time * 0.9 + 1) * 0.02 * sway, this.pitch, t),
-    };
+  /** A place on the jet, as it is posed now. */
+  private onJet(x: number, y: number, z: number, into = new Vector3()) {
+    return into.set(x, y, z).applyMatrix4(this.planes.player.matrixWorld);
   }
 
-  private exhaust(layers: Layers, pose: Pose, model: 0 | 1, facing: 1 | -1, power: number) {
-    const { flame } = this.theme;
-    const flicker = this.calm ? 1 : 0.92 + Math.sin(this.time * 71 + pose.y) * 0.08;
-    for (const nozzle of nozzles[model]) {
-      const [dx, dy] = turn(nozzle, pose.roll, pose.pitch, facing);
-      const x = pose.x + dx * pose.scale;
-      const y = pose.y + dy * pose.scale;
-      const length = pose.scale * 0.42 * power * flicker;
-      const angle = pose.pitch * facing + (facing === 1 ? 0 : Math.PI);
-      const [cx, cy] = [x - Math.cos(angle) * length, y - Math.sin(angle) * length];
-      layers.back.add(
-        cx, cy, length, pose.scale * 0.085,
-        angle, Shape.flame, 0.15, 0,
-        ...flame, 0.95,
-      );
-      layers.back.add(
-        x, y, pose.scale * 0.34, pose.scale * 0.34,
-        0, Shape.puff, 0.5, 0,
-        ...flame, 0.4,
-      );
-    }
+  /** Puts everything where it belongs for one picture. */
+  private pose(game: Game | null) {
+    const { player, planes } = this;
+    const jet = planes.player;
+    this.place(player.x, player.y, 0, jet.position);
+    jet.rotation.set(this.pitch, -Math.atan(slant(this.along) + player.vx * 0.004), this.roll);
+    jet.updateMatrixWorld();
+    // It blinks for as long as nothing can hit it.
+    const safe = game?.player.safeFor ?? 0;
+    jet.visible = !this.hidden && !(safe > 0 && Math.sin(safe * 26) > 0.35);
+    planes.burn.value = 3.4 + Math.sin(this.seconds * 47) * 0.5 + Math.sin(this.seconds * 31) * 0.4;
+
+    this.poseCamera();
+    this.poseEnemies(game);
+    this.poseValley();
+    this.drawEffects(game);
   }
 
-  private jet(batch: Layers['players'], pose: Pose, facing: 1 | -1, metal: Metal, flash: number, alpha = 1) {
-    batch.add(
-      pose.x, pose.y, 0, pose.scale,
-      pose.roll, pose.pitch, facing, flash,
-      ...metal.light, alpha,
-      ...metal.shadow, 1,
-      ...metal.accent, 1,
+  private poseCamera() {
+    const { player, camera, chase, narrow } = this;
+    const t = chase * chase * (3 - 2 * chase);
+    const from = this.place(
+      mix(player.x + (narrow ? -7.5 : -13), player.x * 0.8, t),
+      mix(player.y + 2.4, player.y * 0.86 + CHASE.up + (narrow ? 4 : 1.6), t),
+      mix(narrow ? -21 : -16, narrow ? -CHASE.back - 4 : -CHASE.back, t),
     );
+    const to = this.place(
+      mix(player.x + (narrow ? 1 : -4), player.x * 0.86, t),
+      mix(player.y - 0.5, player.y * 0.88 + 0.5, t),
+      mix(narrow ? 12 : 8, CHASE.ahead, t),
+    );
+    if (this.shake) {
+      const strength = this.shake ** 2 * 0.7;
+      from.x += Math.sin(this.seconds * 71) * strength;
+      from.y += Math.sin(this.seconds * 53) * strength;
+    }
+    camera.position.copy(from);
+    camera.lookAt(to);
+    camera.rotateZ(this.roll * 0.1 * t);
+    camera.updateMatrixWorld();
   }
 
-  draw(renderer: Renderer, width: number, game: Game | null) {
-    const { layers } = renderer;
-    const { theme, effects } = this;
-    for (const batch of Object.values(layers)) batch.count = 0;
+  private poseEnemies(game: Game | null) {
+    const { helper, planes } = this;
+    for (const [kind, { mesh, flash }] of Object.entries(planes.enemies)) {
+      const here = game?.enemies.filter((enemy) => enemy.kind === kind).slice(0, MOST_ENEMIES) ?? [];
+      here.forEach((enemy, i) => {
+        this.place(enemy.x, enemy.y, enemy.z, helper.position);
+        const heading = Math.PI - Math.atan(slant(this.along + enemy.z));
+        helper.rotation.set(0, heading, clamp(enemy.vx * 0.045, -1, 1));
+        helper.scale.setScalar(1.9 * smooth(0, 0.5, enemy.age));
+        helper.updateMatrix();
+        mesh.setMatrixAt(i, helper.matrix);
+        flash.setX(i, Math.max(0, 1 - enemy.sinceHit * 9));
+      });
+      mesh.count = here.length;
+      mesh.visible = here.length > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      flash.needsUpdate = true;
+    }
+  }
 
-    this.effects.draw(layers);
+  private poseValley() {
+    const { camera, sun, ground, plants, simple } = this;
+    const first = Math.floor(-camera.position.z / LENGTH);
+    for (let ahead = 0; ahead < LENGTHS; ahead++) {
+      const place = first + ahead;
+      const index = ((place % LENGTHS) + LENGTHS) % LENGTHS;
+      ground.lengths[index].group.position.z = -place * LENGTH;
+      ground.lengths[index].setFine(ahead < 2 && !simple);
+      plants[index].setFine(ahead < 2 && !simple, ahead > (simple ? 1 : 3));
+    }
+    ground.peaks.position.set(camera.position.x, 0, camera.position.z);
 
-    if (!this.wrecked) {
-      const pose = this.pose(width, game);
-      const { safeFor = 0 } = game?.player ?? {};
-      const faded = safeFor > 0 && Math.sin(safeFor * 24) > 0;
-      this.exhaust(layers, pose, 0, 1, lerp(0.85, 1 + this.pitch, ease(this.entry)));
-      this.jet(layers.players, pose, 1, theme.player, 0, faded ? 0.4 : 1);
+    sun.shadow.intensity = simple ? 0 : 1;
+    sun.shadow.autoUpdate = !simple;
+
+    // The shadows follow the jet in whole steps of the shadow map, so that their edges keep still.
+    const ahead = this.place(0, 0, 135);
+    const step = (SHADOW_REACH * 2) / SHADOW_SIZE;
+    const toSun = new Vector3(SUN.x, SUN.y, SUN.z);
+    const right = new Vector3(0, 1, 0).cross(toSun).normalize();
+    const up = toSun.clone().cross(right);
+    const snapped = new Vector3()
+      .addScaledVector(right, Math.round(ahead.dot(right) / step) * step)
+      .addScaledVector(up, Math.round(ahead.dot(up) / step) * step)
+      .addScaledVector(toSun, ahead.dot(toSun));
+    sun.target.position.copy(snapped);
+    sun.position.copy(snapped).addScaledVector(toSun, 450);
+  }
+
+  private drawEffects(game: Game | null) {
+    const { effects } = this;
+    const [a, b] = [new Vector3(), new Vector3()];
+    effects.begin();
+
+    if (!this.hidden) {
+      const [x, y, z] = ENGINE;
+      for (const side of [-1, 1]) {
+        const flicker = 1 + 0.12 * Math.sin(this.seconds * 60 + side);
+        this.onJet(x * side, y, z, a);
+        effects.streak(a, this.onJet(x * side, y, z + 2.6 * flicker, b), 0.3, AFTERBURNER);
+        effects.glow(a, 0.7, AFTERBURNER, 0.4);
+      }
+      for (let i = 1; i < this.trails.length; i++) {
+        const [older, newer] = [this.trails[i - 1], this.trails[i]];
+        const strength = newer.strength * (i / this.trails.length) * 0.4;
+        if (strength < 0.02) continue;
+        effects.streak(older.left, newer.left, 0.13, VAPOUR, strength, strength);
+        effects.streak(older.right, newer.right, 0.13, VAPOUR, strength, strength);
+      }
     }
 
-    for (const enemy of game?.enemies ?? []) {
-      const pose = {
-        x: enemy.x,
-        y: enemy.y,
-        scale: ENEMY_SCALE * (enemy.kind === 'gunner' ? 1.2 : 1),
-        roll: 0.2 - enemy.vy * 0.014,
-        pitch: enemy.vy * 0.005,
-      };
-      this.exhaust(layers, pose, 1, -1, 0.8);
-      this.jet(layers.enemies, pose, -1, theme.enemy, Math.max(0, 0.75 - enemy.sinceHit * 9));
+    if (game && !game.over) {
+      // Two sights show where the guns point.
+      for (const [far, size] of [
+        [95, 2.6],
+        [230, 4.4],
+      ]) {
+        const { x, y } = this.player;
+        for (const [sx, sy] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+          const corner = this.place(x + sx * size, y + sy * size, far);
+          const width = far * 0.0019;
+          this.place(x + sx * size * 0.55, y + sy * size, far, a);
+          effects.streak(corner, a, width, SIGHT, this.chase, 0.85 * this.chase);
+          this.place(x + sx * size, y + sy * size * 0.55, far, a);
+          effects.streak(corner, a, width, SIGHT, this.chase, 0.85 * this.chase);
+        }
+      }
     }
+    for (const { x, y, z, vx, vy, vz } of game?.tracers ?? []) {
+      const back = 13 / vz;
+      this.place(x, y, z, a);
+      this.place(x - vx * back, y - vy * back, z - 13, b);
+      effects.streak(b, a, 0.3, TRACER, 1, 0.8);
+    }
+    for (const { x, y, z } of game?.shots ?? []) {
+      this.place(x, y, z, a);
+      effects.glow(a, 2.4, SHOT, 0.25);
+      effects.streak(a, this.place(x, y, z + 5, b), 0.75, SHOT, 1, 0.95);
+    }
+    effects.end();
+  }
 
-    for (const { x, y } of game?.tracers ?? []) {
-      layers.front.add(x, y, 7, 1.1, 0, Shape.tracer, 0, 0, ...(theme.dark ? theme.teal : theme.player.accent), 1);
-    }
-    for (const { x, y } of game?.shots ?? []) {
-      layers.front.add(x, y, 5, 5, 0, Shape.puff, 0.3, 0, ...theme.flame, 0.7);
-      layers.front.add(x, y, 4.2, 1.5, Math.PI, Shape.tracer, 0, 0, ...theme.flame, 1);
-    }
-
-    const force = this.calm ? 0 : effects.shake ** 2 * 2.6;
-    renderer.draw({
-      width,
-      time: this.time,
-      scroll: this.scroll,
-      shake: [Math.sin(this.time * 83) * force, Math.cos(this.time * 67) * force],
-      dark: theme.dark,
-      paper: theme.paper,
-      ink: theme.ink,
-      teal: theme.teal,
-      flame: theme.flame,
-    });
+  draw(renderer: WebGPURenderer, game: Game | null) {
+    this.pose(game);
+    renderer.render(this.scene, this.camera);
   }
 }

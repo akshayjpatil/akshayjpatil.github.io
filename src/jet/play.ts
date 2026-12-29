@@ -1,22 +1,32 @@
-import { advance, HEIGHT, newGame, resize, scoreOf, speedAt, type Game } from '../lib/jet';
+import { advance, newGame, scoreOf, speedAt, type Game } from '../lib/jet';
 import { createRenderer, type Renderer } from './renderer';
-import { readTheme, Scene } from './scene';
+import { World } from './scene';
 
 type State = 'idle' | 'playing' | 'paused' | 'over';
 
-const STEER: Record<string, 1 | -1> = {
-  ArrowUp: 1,
-  KeyW: 1,
-  ArrowDown: -1,
-  KeyS: -1,
+/** Right and up are 1. */
+const STEER: Record<string, readonly [x: number, y: number]> = {
+  ArrowUp: [0, 1],
+  KeyW: [0, 1],
+  ArrowDown: [0, -1],
+  KeyS: [0, -1],
+  ArrowLeft: [-1, 0],
+  KeyA: [-1, 0],
+  ArrowRight: [1, 0],
+  KeyD: [1, 0],
 };
-/** A finger moves the jet this much further than it moves itself. */
-const DRAG_GAIN = 1.35;
+/** Metres that the jet moves while a finger crosses the height of the stage. */
+const DRAG_REACH = 62;
 /** Leaves the explosion to be seen before the score covers it. */
 const CRASH_SECONDS = 1.1;
 /** The idle scene comes to rest after this long, slowing down over the last part (WCAG 2.2.2). */
 const IDLE_MS = 5000;
 const IDLE_SLOWING_MS = 1500;
+/** When frames take longer than this, on average, the next ones are made simpler. */
+const SLOW_MS = 40;
+const FRAMES_TO_JUDGE = 45;
+/** Judges a very slow graphics card sooner. */
+const MS_TO_JUDGE = 1500;
 /** A GPU that is lost this many times within the period is not worth asking for again. */
 const MAX_LOSSES = 3;
 const LOSS_PERIOD_MS = 60_000;
@@ -33,11 +43,11 @@ const whenVisible = () =>
     check();
   });
 
-/** Runs the stage. Rejects when WebGPU cannot be used here. */
+/** Runs the stage. Rejects when neither WebGPU nor WebGL 2 can be used here. */
 export async function openStage(stage: HTMLElement, onLost: () => void) {
   const find = <T extends HTMLElement>(name: string) =>
     stage.querySelector<T>(`[data-jet-${name}]`)!;
-  const canvas = find<HTMLCanvasElement>('canvas');
+  const canvas = find('canvas');
   const hud = {
     score: find('score'),
     mach: find('mach'),
@@ -56,10 +66,9 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   const numbers = new Intl.NumberFormat('en-US');
 
   let renderer: Renderer = await createRenderer(canvas);
-  let scene = new Scene(calm.matches);
+  const world = await World.build();
   let state: State = 'idle';
   let game: Game | null = null;
-  let width = 100;
   let highest = 0;
   let sinceCrash = 0;
   let inView = true;
@@ -71,7 +80,13 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   let restAt: number | null = null;
   const losses: number[] = [];
   const held = new Set<string>();
-  let drag: { pointer: number; fromY: number; fromHeight: number; to: number } | null = null;
+  let drag: {
+    pointer: number;
+    touched: { x: number; y: number };
+    from: { x: number; y: number };
+    to: { x: number; y: number };
+  } | null = null;
+  let judged = { frames: 0, ms: 0 };
 
   function setState(next: State) {
     state = next;
@@ -79,9 +94,12 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   }
 
   const steer = () => {
-    let direction = 0;
-    for (const code of held) direction += STEER[code];
-    return Math.sign(direction);
+    let [x, y] = [0, 0];
+    for (const code of held) {
+      x += STEER[code][0];
+      y += STEER[code][1];
+    }
+    return { steerX: Math.sign(x), steerY: Math.sign(y) };
   };
 
   const setText = (element: HTMLElement, text: string) => {
@@ -92,14 +110,15 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
 
   function showHud() {
     if (!game) return;
+    canvas.dataset.place = `${game.player.x.toFixed(1)} ${game.player.y.toFixed(1)}`;
     setText(hud.score, numbers.format(scoreOf(game)));
-    setText(hud.mach, `Mach ${(speedAt(game.time) * 0.9).toFixed(1)}`);
+    setText(hud.mach, `Mach ${(Math.sqrt(speedAt(game.time)) * 0.9).toFixed(1)}`);
     hud.hulls.dataset.left = String(game.hulls);
     setText(hud.hullsText, hullsLeft(game.hulls));
   }
 
   const draw = () => {
-    if (!recovering && !closed) scene.draw(renderer, width, game);
+    if (!recovering && !closed) world.draw(renderer.three, game);
   };
 
   const shouldRun = () =>
@@ -109,12 +128,26 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     !document.hidden &&
     (state === 'playing' ||
       (state === 'idle' && !calm.matches && (restAt === null || performance.now() < restAt)) ||
-      (state === 'over' && scene.effects.busy));
+      (state === 'over' && world.effects.busy));
+
+  /** Asks less of a graphics card that cannot keep up: first fewer pixels, then a simpler world. */
+  function judge(ms: number) {
+    if (!ms) return;
+    judged.frames++;
+    judged.ms += ms;
+    if (judged.frames < 4 || (judged.frames < FRAMES_TO_JUDGE && judged.ms < MS_TO_JUDGE)) return;
+    if (judged.ms / judged.frames > SLOW_MS && !renderer.ease(1)) {
+      if (world.simple) renderer.ease(0.5);
+      world.simple = true;
+    }
+    judged = { frames: 0, ms: 0 };
+  }
 
   function tick(now: number) {
     frame = 0;
     if (!shouldRun()) return;
-    let dt = Math.min((now - last) / 1000, 0.05);
+    let dt = Math.min((now - last) / 1000, 0.1);
+    judge(now - last);
     last = now;
     if (state === 'idle') {
       restAt ??= now + IDLE_MS;
@@ -122,9 +155,9 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     }
     const events =
       state === 'playing' && game && !game.over
-        ? advance(game, { steer: steer(), dragTo: drag?.to }, dt, Math.random)
+        ? advance(game, { ...steer(), dragTo: drag?.to }, dt, Math.random)
         : [];
-    scene.advance(dt, game, events);
+    world.advance(dt, game, events, calm.matches);
     for (const event of events) {
       if (event.type === 'hurt' && event.hulls) news.textContent = `Hit. ${hullsLeft(event.hulls)}.`;
     }
@@ -152,9 +185,9 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   function start(scroll = true) {
     if (closed) return;
     letGo();
-    game = newGame(width);
+    game = newGame();
     sinceCrash = 0;
-    scene.rest();
+    world.rest();
     news.textContent = '';
     canvas.focus({ preventScroll: true });
     setState('playing');
@@ -202,12 +235,12 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     letGo();
     game = null;
     restAt = null;
-    scene.rest();
+    world.rest();
     setState('idle');
     news.textContent = '';
     if (hadFocus) startButton.focus({ preventScroll: true });
     // Without motion there is no flight back, so jump to the idle pose.
-    if (calm.matches) scene = new Scene(true);
+    if (calm.matches) world.advance(0, null, [], true);
     draw();
     run();
   }
@@ -248,13 +281,17 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   canvas.addEventListener('pointerdown', (event) => {
     if (state !== 'playing' || !game || drag || event.button !== 0) return;
     canvas.setPointerCapture(event.pointerId);
-    const { y } = game.player;
-    drag = { pointer: event.pointerId, fromY: event.clientY, fromHeight: y, to: y };
+    const { x, y } = game.player;
+    const touched = { x: event.clientX, y: event.clientY };
+    drag = { pointer: event.pointerId, touched, from: { x, y }, to: { x, y } };
   });
   canvas.addEventListener('pointermove', (event) => {
     if (drag?.pointer !== event.pointerId) return;
-    const moved = ((drag.fromY - event.clientY) / canvas.clientHeight) * HEIGHT;
-    drag.to = drag.fromHeight + moved * DRAG_GAIN;
+    const metres = DRAG_REACH / canvas.clientHeight;
+    drag.to = {
+      x: drag.from.x + (event.clientX - drag.touched.x) * metres,
+      y: drag.from.y - (event.clientY - drag.touched.y) * metres,
+    };
   });
   for (const type of ['pointerup', 'pointercancel'] as const) {
     canvas.addEventListener(type, ({ pointerId }) => {
@@ -265,10 +302,9 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   function fit() {
     const { clientWidth, clientHeight } = canvas;
     if (!clientWidth || !clientHeight || closed) return;
-    width = (clientWidth / clientHeight) * HEIGHT;
-    if (game) resize(game, width);
+    world.resize(clientWidth, clientHeight);
     if (recovering) return;
-    renderer.resize(clientWidth, clientHeight, devicePixelRatio);
+    renderer.resize(clientWidth, clientHeight);
     draw();
   }
 
@@ -288,12 +324,8 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
     draw();
     run();
   });
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    scene.theme = readTheme();
-    draw();
-  });
   calm.addEventListener('change', () => {
-    if (state === 'idle') scene = new Scene(calm.matches);
+    if (state === 'idle') world.advance(0, null, [], calm.matches);
     draw();
     run();
   });
@@ -310,6 +342,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
           throw new Error('The GPU keeps getting lost');
         }
         await whenVisible();
+        renderer.close();
         renderer = await createRenderer(canvas);
         recovering = false;
         fit();
@@ -326,7 +359,18 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   watch();
   setState('idle');
   fit();
-  stage.dataset.ready = '';
-  run();
+  await world.prepare(renderer.three);
+  draw();
+  // The first picture can take a slow graphics card seconds. A game may start meanwhile.
+  void renderer
+    .drawn()
+    .catch(() => {})
+    .then(() => {
+      stage.dataset.ready = '';
+      restAt = null;
+      run();
+    });
+  // For taking pictures of the world while working on it. Not part of the built site.
+  if (import.meta.env.DEV) Object.assign(window, { jetStudio: { world, renderer, draw } });
   return { start };
 }

@@ -17,7 +17,7 @@ test.use({
 
 // A processor is slow at this, so a wide stage is drawn smaller than it would be.
 test.beforeEach(async ({ page }) => {
-  if (page.viewportSize()!.width > 800) await page.setViewportSize({ width: 800, height: 560 });
+  if (page.viewportSize()!.width > 640) await page.setViewportSize({ width: 640, height: 480 });
 });
 
 const stage = (page: Page) => page.getByRole('region', { name: 'Fighter jet game' });
@@ -86,7 +86,8 @@ async function openPage(page: Page) {
     };
   });
   await page.goto('/');
-  await expect(stage(page)).toHaveAttribute('data-ready', '');
+  // Until the first picture, which the processor takes long to get ready for.
+  await expect(stage(page)).toHaveAttribute('data-ready', '', { timeout: 45_000 });
   return errors;
 }
 
@@ -212,7 +213,7 @@ test('an early click gets an answer when the game cannot load', async ({ page })
 test('keys are left to the page while no game is running', async ({ page }) => {
   await openPage(page);
   await start(page).focus();
-  for (const key of ['ArrowDown', 'ArrowUp', 'w', 's', 'Escape']) {
+  for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', 'Escape']) {
     expect(await pageKeeps(page, key), key).toBe(true);
   }
   await expectState(page, 'idle');
@@ -250,8 +251,7 @@ test('the idle scene stops being drawn out of view', async ({ page }) => {
 test('the idle scene comes to rest by itself and stays in view', async ({ page }) => {
   await openPage(page);
   const before = await frames(page);
-  await page.waitForTimeout(1000);
-  expect(await frames(page)).toBeGreaterThan(before);
+  await expect.poll(() => frames(page)).toBeGreaterThan(before);
   await page.waitForTimeout(5000);
   await expectStill(page);
   expect(await coloursShown(page)).toBeGreaterThan(400);
@@ -280,30 +280,23 @@ test('a drag on the stage scrolls the page unless a game is running', async ({ p
 });
 
 test('a finger drag steers the jet without scrolling the page', async ({ page, context }) => {
-  // The player's jet is the only thing sent to the GPU as 20 numbers. The second is its height.
-  await page.addInitScript(() => {
-    const { writeBuffer } = GPUQueue.prototype;
-    GPUQueue.prototype.writeBuffer = function (...args) {
-      const data = args[2] as Float32Array;
-      if (data.length === 20) Object.assign(window, { jetHeight: data[1] });
-      return writeBuffer.apply(this, args);
-    };
-  });
-  const jetHeight = () =>
-    page.evaluate(() => (window as unknown as { jetHeight: number }).jetHeight);
+  /** Where the jet is: metres to the right of the middle, and metres above the lake. */
+  const jetAt = async () => (await canvas(page).getAttribute('data-place'))!.split(' ').map(Number);
   await openPage(page);
   const box = (await stage(page).boundingBox())!;
   await start(page).click();
-  // Past the flight in from the idle pose.
-  await expect.poll(jetHeight, { timeout: 15_000 }).toBe(48);
+  await expect.poll(jetAt).toEqual([0, 24]);
 
   const touch = await context.newCDPSession(page);
-  const at = (part: number) => [{ x: box.x + box.width / 2, y: box.y + box.height * part }];
+  const at = (part: number) => [
+    { x: box.x + box.width / 2 + box.height * (0.7 - part), y: box.y + box.height * part },
+  ];
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0.7) });
   for (const part of [0.65, 0.6, 0.55, 0.5]) {
     await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(part) });
   }
-  await expect.poll(jetHeight).toBeGreaterThan(65);
+  await expect.poll(async () => (await jetAt())[0]).toBeGreaterThan(9);
+  await expect.poll(async () => (await jetAt())[1]).toBeGreaterThan(33);
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   expect(await scrollTop(page)).toBe(0);
 });
@@ -312,8 +305,8 @@ test('losing all three hulls ends the game, and "Fly again" starts another', asy
   test.setTimeout(150_000);
   // Small, so that the processor can draw it quickly.
   await page.setViewportSize({ width: 320, height: 500 });
-  // Every enemy weaves around the player, who does not move.
-  await page.addInitScript(() => (Math.random = () => 0.4));
+  // Every enemy heads for the player, who does not move, and before long they all shoot.
+  await page.addInitScript(() => (Math.random = () => 0.2));
   await openPage(page);
   await start(page).click();
   await expect(stage(page)).toHaveAttribute('data-state', 'over', { timeout: 120_000 });
@@ -363,12 +356,28 @@ test('a lost graphics device pauses the game and is replaced', async ({ page }) 
   await expect.poll(() => frames(page)).toBeGreaterThan(before);
 
   // When there is no device to go back to, one line takes the place of the stage.
-  await page.evaluate(() => (GPU.prototype.requestAdapter = async () => null));
+  await page.evaluate(() => {
+    GPU.prototype.requestAdapter = async () => null;
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
   await lose();
   await expectGone(page);
   await page.keyboard.press('Escape');
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await expectState(page, 'gone');
+});
+
+test('the game goes on with WebGL 2 when WebGPU does not come back', async ({ page }) => {
+  const { lose } = await openPageWithFragileGpu(page);
+  await start(page).click();
+  await page.evaluate(() => (GPU.prototype.requestAdapter = async () => null));
+  await lose();
+  await button(page, 'Keep flying').click();
+  await expectState(page, 'playing');
+  const score = page.locator('[data-jet-score]');
+  const before = await score.textContent();
+  await expect(score).not.toHaveText(before!);
+  await expect.poll(() => coloursShown(page), { timeout: 60_000 }).toBeGreaterThan(400);
 });
 
 test('a graphics device that keeps getting lost is given up', async ({ page }) => {
@@ -394,9 +403,9 @@ test('a hidden page waits to be seen before it asks for a new device', async ({ 
   await lose();
   await page.waitForTimeout(500);
   expect(await devices()).toBe(1);
+  const before = await frames(page);
   await setHidden(false);
   await expect.poll(devices).toBe(2);
-  const before = await frames(page);
   await expect.poll(() => frames(page)).toBeGreaterThan(before);
 });
 

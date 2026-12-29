@@ -5,6 +5,9 @@ const port = 4329;
 export default defineConfig({
   testDir: 'tests/e2e',
   forbidOnly: !!process.env.CI,
+  // The jet game is drawn by the processor here, which takes a while to get going.
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
   use: { baseURL: `http://localhost:${port}` },
   projects: [
     {

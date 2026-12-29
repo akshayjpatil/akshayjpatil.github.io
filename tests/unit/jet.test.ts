@@ -7,80 +7,82 @@ import {
   HULLS,
   newGame,
   pickKind,
-  playerX,
-  resize,
+  REACH,
   scoreOf,
   spawnGapAt,
   speedAt,
+  type Bullet,
   type Enemy,
   type EnemyKind,
   type Game,
 } from '../../src/lib/jet';
 
-const WIDTH = 200;
-const still = { steer: 0 };
+const still = { steerX: 0, steerY: 0 };
 const middling = () => 0.5;
 
 /** A game in which nothing appears or fires by itself. */
 function quietGame(changes: Partial<Game> = {}): Game {
-  return { ...newGame(WIDTH), nextSpawn: Infinity, nextTracer: Infinity, ...changes };
+  return { ...newGame(), nextSpawn: Infinity, nextTracer: Infinity, ...changes };
 }
 
-function enemy(kind: EnemyKind, x: number, y: number, changes: Partial<Enemy> = {}): Enemy {
+function enemy(kind: EnemyKind, z: number, changes: Partial<Enemy> = {}): Enemy {
   const { hits } = enemyKinds[kind];
-  return { id: 1, kind, x, y, vy: 0, lane: y, age: 0, hits, sinceHit: 9, nextShot: 9, ...changes };
+  const x = changes.x ?? 0;
+  return { id: 1, kind, x, y: 24, z, vx: 0, lane: x, age: 0, hits, sinceHit: 9, nextShot: 9, ...changes };
 }
+
+const bullet = (changes: Partial<Bullet>): Bullet => ({ x: 0, y: 24, z: 0, vx: 0, vy: 0, vz: 0, ...changes });
 
 const types = (events: { type: string }[]) => events.map(({ type }) => type);
 
 describe('moving', () => {
-  test('steering moves the jet up and down', () => {
-    for (const steer of [1, -1]) {
+  test('steering moves the jet up, down, left and right', () => {
+    for (const direction of [1, -1]) {
       const game = quietGame();
-      const { y } = game.player;
-      advance(game, { steer }, 0.2, middling);
-      expect(Math.sign(game.player.y - y)).toBe(steer);
+      const { x, y } = game.player;
+      advance(game, { steerX: direction, steerY: 0 }, 0.2, middling);
+      expect(Math.sign(game.player.x - x)).toBe(direction);
+      expect(game.player.y).toBe(y);
+      advance(game, { steerX: 0, steerY: direction }, 0.2, middling);
+      expect(Math.sign(game.player.y - y)).toBe(direction);
     }
   });
 
-  test('the jet stays between the ground and the gauges', () => {
+  test('the jet stays above the lake, below the clouds and between the shores', () => {
     const game = quietGame();
-    advance(game, { steer: 1 }, 5, middling);
-    expect(game.player.y).toBe(CEILING);
-    advance(game, { steer: -1 }, 5, middling);
-    expect(game.player.y).toBe(FLOOR);
-    advance(game, { steer: 0, dragTo: 500 }, 5, middling);
+    advance(game, { steerX: 1, steerY: 1 }, 5, middling);
+    expect(game.player).toMatchObject({ x: REACH, y: CEILING });
+    advance(game, { steerX: -1, steerY: -1 }, 5, middling);
+    expect(game.player).toMatchObject({ x: -REACH, y: FLOOR });
+    advance(game, { ...still, dragTo: { x: 500, y: 500 } }, 5, middling);
+    expect(game.player.x).toBeCloseTo(REACH);
     expect(game.player.y).toBeCloseTo(CEILING);
   });
 
   test('a drag wins over the keys and ends where it points', () => {
     const game = quietGame();
-    advance(game, { steer: 1, dragTo: 30 }, 1, middling);
-    expect(game.player.y).toBeCloseTo(30, 1);
+    advance(game, { steerX: 1, steerY: 1, dragTo: { x: -9, y: 15 } }, 1, middling);
+    expect(game.player.x).toBeCloseTo(-9, 1);
+    expect(game.player.y).toBeCloseTo(15, 1);
   });
 
   test('a long frame moves the jet as far as many short ones', () => {
     const [long, short] = [quietGame(), quietGame()];
-    advance(long, { steer: 1 }, 0.2, middling);
-    for (let i = 0; i < 12; i++) advance(short, { steer: 1 }, 1 / 60, middling);
+    const controls = { steerX: 1, steerY: 1 };
+    advance(long, controls, 0.2, middling);
+    for (let i = 0; i < 12; i++) advance(short, controls, 1 / 60, middling);
+    expect(long.player.x).toBeCloseTo(short.player.x, 5);
     expect(long.player.y).toBeCloseTo(short.player.y, 5);
-  });
-
-  test('a resize keeps the jet at its place on the stage', () => {
-    const game = quietGame();
-    resize(game, 400);
-    expect(game.player.x).toBe(playerX(400));
-    expect(playerX(110)).toBeGreaterThanOrEqual(25);
   });
 });
 
 describe('enemies', () => {
-  test('they come in from the right, and those that get past are forgotten', () => {
+  test('they come from far ahead, and those that get past are forgotten', () => {
     const game = quietGame({ nextSpawn: 0.01 });
     advance(game, still, 0.02, () => 0.99);
     game.nextSpawn = Infinity;
     expect(game.enemies).toHaveLength(1);
-    expect(game.enemies[0].x).toBeGreaterThan(WIDTH);
+    expect(game.enemies[0].z).toBeGreaterThan(500);
     advance(game, still, 8, middling);
     expect(game.enemies).toEqual([]);
     expect(game.points).toBe(0);
@@ -91,8 +93,10 @@ describe('enemies', () => {
     for (const roll of [0, 0.2, 0.5, 0.8, 0.999]) {
       const game = quietGame({ nextSpawn: 0.01, time: 30 });
       advance(game, still, 0.02, () => roll);
-      expect(game.enemies[0].y).toBeGreaterThanOrEqual(FLOOR);
-      expect(game.enemies[0].y).toBeLessThanOrEqual(CEILING);
+      const [{ x, y }] = game.enemies;
+      expect(Math.abs(x)).toBeLessThanOrEqual(REACH);
+      expect(y).toBeGreaterThanOrEqual(FLOOR);
+      expect(y).toBeLessThanOrEqual(CEILING);
     }
   });
 
@@ -104,20 +108,26 @@ describe('enemies', () => {
     expect(kindsAt(20)).toEqual(new Set(['cruiser', 'weaver', 'gunner']));
   });
 
-  test('weavers change height and cruisers do not', () => {
-    const game = quietGame({ enemies: [enemy('weaver', 190, 40), enemy('cruiser', 190, 40)] });
+  test('weavers swing from side to side and cruisers do not', () => {
+    const game = quietGame({ enemies: [enemy('weaver', 400), enemy('cruiser', 400)] });
     advance(game, still, 0.5, middling);
-    expect(game.enemies[0].y).not.toBeCloseTo(40);
-    expect(game.enemies[1].y).toBe(40);
+    expect(game.enemies[0].x).not.toBeCloseTo(0);
+    expect(game.enemies[1].x).toBe(0);
   });
 
-  test('only gunners shoot', () => {
+  test('only gunners shoot, and at where the player is', () => {
     const game = quietGame({
-      enemies: [enemy('gunner', 180, 20, { nextShot: 0 }), enemy('cruiser', 180, 70, { nextShot: 0 })],
+      enemies: [
+        enemy('gunner', 400, { x: 20, y: 40, nextShot: 0 }),
+        enemy('cruiser', 400, { x: -20, nextShot: 0 }),
+      ],
     });
     expect(types(advance(game, still, 0.02, middling))).toEqual(['shot']);
     expect(game.shots).toHaveLength(1);
-    expect(game.shots[0].y).toBe(20);
+    const [{ x, y, z, vx, vy, vz }] = game.shots;
+    const seconds = z / -vz;
+    expect(x + vx * seconds).toBeCloseTo(game.player.x);
+    expect(y + vy * seconds).toBeCloseTo(game.player.y);
   });
 
   test('the pace rises to a limit', () => {
@@ -138,9 +148,10 @@ describe('shooting', () => {
   test('an enemy goes down after enough hits and pays its points', () => {
     for (const kind of Object.keys(enemyKinds) as EnemyKind[]) {
       const { hits, points } = enemyKinds[kind];
-      const game = quietGame({ enemies: [enemy(kind, 150, 48)] });
+      const game = quietGame({ enemies: [enemy(kind, 250)] });
       for (let i = 1; i <= hits; i++) {
-        game.tracers = [{ x: game.enemies[0].x - 2, y: game.enemies[0].y, travelled: 0 }];
+        const { x, y, z } = game.enemies[0];
+        game.tracers = [bullet({ x, y, z })];
         const events = advance(game, still, 1 / 60, middling);
         expect(types(events)).toEqual([i < hits ? 'spark' : 'kill']);
         expect(game.tracers).toEqual([]);
@@ -150,23 +161,34 @@ describe('shooting', () => {
     }
   });
 
-  test('a tracer above or below an enemy misses', () => {
-    const game = quietGame({
-      enemies: [enemy('cruiser', 150, 48)],
-      tracers: [{ x: 100, y: 58, travelled: 0 }],
-    });
-    expect(advance(game, still, 0.4, middling)).toEqual([]);
+  test('a tracer above, below or beside an enemy misses', () => {
+    for (const place of [{ y: 34 }, { y: 14 }, { x: 10 }, { x: -10 }]) {
+      const game = quietGame({
+        enemies: [enemy('cruiser', 250)],
+        tracers: [bullet({ z: 100, vz: 520, ...place })],
+      });
+      expect(advance(game, still, 0.5, middling)).toEqual([]);
+    }
   });
 
-  test('tracers have the same limited range on every screen', () => {
-    const game = quietGame({ width: 900, tracers: [{ x: 60, y: 48, travelled: 0 }] });
+  test('the guns turn a little towards an enemy that is nearly in line', () => {
+    const hitsAt = (x: number) => {
+      const game = quietGame({ nextTracer: 0, enemies: [enemy('cruiser', 300, { x })] });
+      return types(advance(game, still, 0.6, middling)).filter((type) => type === 'spark').length;
+    };
+    expect(hitsAt(9)).toBeGreaterThan(0);
+    expect(hitsAt(18)).toBe(0);
+  });
+
+  test('tracers have a limited range', () => {
+    const game = quietGame({ tracers: [bullet({ z: 10, vz: 520 })] });
     advance(game, still, 1, middling);
     expect(game.tracers).toEqual([]);
   });
 });
 
 describe('getting hit', () => {
-  const ram = (game: Game) => enemy('cruiser', game.player.x + 10, game.player.y);
+  const ram = ({ player: { x, y } }: Game) => enemy('cruiser', 5, { x, y });
 
   test('a collision costs a hull, takes the enemy too and earns nothing', () => {
     const game = quietGame();
@@ -179,7 +201,7 @@ describe('getting hit', () => {
 
   test('a shot costs a hull', () => {
     const game = quietGame();
-    game.shots = [{ x: game.player.x + 5, y: game.player.y, travelled: 0 }];
+    game.shots = [bullet({ z: 3 })];
     expect(types(advance(game, still, 1 / 60, middling))).toEqual(['hurt']);
     expect(game.hulls).toBe(HULLS - 1);
     expect(game.shots).toEqual([]);
@@ -205,7 +227,7 @@ describe('getting hit', () => {
     expect(types(advance(game, still, 1 / 60, middling))).toEqual(['kill', 'hurt', 'over']);
     expect(game.over).toBe(true);
     const after = structuredClone(game);
-    expect(advance(game, { steer: 1 }, 1, middling)).toEqual([]);
+    expect(advance(game, { steerX: 1, steerY: 1 }, 1, middling)).toEqual([]);
     expect(game).toEqual(after);
   });
 
@@ -214,7 +236,7 @@ describe('getting hit', () => {
     let seed = 7;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 20; i++) {
-      const game = newGame(140);
+      const game = newGame();
       advance(game, still, 180, random);
       expect(game.over).toBe(true);
     }
