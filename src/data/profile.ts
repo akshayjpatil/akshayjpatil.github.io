@@ -37,7 +37,7 @@ export const profile: Profile = {
     { label: 'LinkedIn', url: 'https://www.linkedin.com/in/akshay-j-patil' },
   ],
   credlyUrl: '',
-  web3formsKey: '',
+  web3formsKey: '059e9308-9fd4-4567-94a9-956a8a3af73e',
 };
 
 export const projects: Project[] = [
