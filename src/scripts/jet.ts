@@ -1,4 +1,5 @@
-/** Loads the fighter jet game once the page is up, or takes its stage away. */
+/** Loads the fighter jet game behind a still picture of it, or takes its stage away. */
+import { surveyFirst } from '../jet/survey';
 
 const root = document.documentElement;
 const stage = document.querySelector<HTMLElement>('[data-jet]')!;
@@ -34,8 +35,11 @@ function stillWaiting() {
 
 async function load() {
   try {
+    const surveyed = surveyFirst();
+    // It is waited for only once the game's code is here, which may be never.
+    surveyed.catch(() => {});
     const { openStage } = await import('../jet/play');
-    const { start } = await openStage(stage, () =>
+    const { start } = await openStage(stage, surveyed, () =>
       takeAway(
         stage.dataset.state === 'idle'
           ? ''
@@ -71,12 +75,7 @@ async function canDraw() {
 async function prepare() {
   if (!(await canDraw())) return takeAway();
   startButton.addEventListener('click', startEarly);
-  const whenQuiet = () =>
-    'requestIdleCallback' in window
-      ? requestIdleCallback(() => void openOnce(), { timeout: 1500 })
-      : setTimeout(openOnce, 200);
-  if (document.readyState === 'complete') whenQuiet();
-  else window.addEventListener('load', whenQuiet, { once: true });
+  void openOnce();
 }
 
 void prepare();
