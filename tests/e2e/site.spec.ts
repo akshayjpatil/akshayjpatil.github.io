@@ -85,3 +85,13 @@ test('the pages show no version numbers or changelog', () => {
     expect(/\bv?\d+\.\d+\.\d+\b|\bv\d+\b|changelog/i.exec(text.replace(/ d="[^"]*"/g, ''))?.[0], file).toBeUndefined();
   }
 });
+
+for (const width of [768, 844, 1024, 1280]) {
+  test(`pull request titles have room to be read at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    for (const title of await page.locator('.pulls li > a').all()) {
+      expect((await title.boundingBox())!.width).toBeGreaterThan(200);
+    }
+  });
+}

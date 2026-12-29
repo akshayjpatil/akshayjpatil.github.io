@@ -319,7 +319,7 @@ const contributions = await loadContributions(saved, { token: process.env.GITHUB
 
     .strip {
       display: grid;
-      grid-template-columns: 20rem 1fr;
+      grid-template-columns: 16rem 1fr;
     }
 
     .strip h3 {
@@ -331,12 +331,19 @@ const contributions = await loadContributions(saved, { token: process.env.GITHUB
       padding-inline: 1rem 1.5rem;
     }
 
-    .pulls li {
-      grid-template-columns: 1fr 16rem;
-    }
-
     .articles {
       grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  /* Room for each pull request's state beside its title. */
+  @media (min-width: 64rem) {
+    .strip {
+      grid-template-columns: 20rem 1fr;
+    }
+
+    .pulls li {
+      grid-template-columns: 1fr 16rem;
     }
   }
 
