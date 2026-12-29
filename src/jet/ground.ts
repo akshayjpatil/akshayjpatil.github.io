@@ -51,6 +51,8 @@ const LENGTH_ROWS = ROWS / LENGTHS;
 /** How far the edge of a length hangs down, to hide the gap where a finer one meets a coarser one. */
 const SKIRT = 14;
 
+/** How much sun the wet band by the water throws back, against dry ground. */
+const WET_SHADE = 0.85;
 
 /**
  * Darkens a material by the shadow of what stands near the jet, letting go
@@ -64,7 +66,7 @@ export function shadeBy(material: MeshLambertNodeMaterial, sunlit: Node<'float'>
   material.receivedShadowNode = shaded as unknown as () => Node;
 }
 
-function landMaterial({ patterns, look }: Air) {
+function landMaterial({ patterns, look, sun }: Air) {
   const material = new MeshLambertNodeMaterial();
   const cover = attribute<'vec4'>('cover', 'vec4');
   const height = positionWorld.y;
@@ -87,20 +89,49 @@ function landMaterial({ patterns, look }: Air) {
     meadow.mulAssign(medium.g.sub(0.5).mul(1.1).add(1));
     meadow.mulAssign(small.g.sub(0.5).mul(1.2).mul(close).add(1));
 
+    // Tussocks with clear edges, and bare earth where the grass is worn away.
+    const tussocks = smoothstep(0.5, 0.6, small.g.mul(0.6).add(medium.g.mul(0.4)));
+    meadow.assign(mix(meadow, look.tussock, tussocks.mul(close).mul(0.6)));
+    const worn = smoothstep(0.4, 0.34, medium.r.add(small.g.sub(0.5).mul(0.3)));
+    meadow.assign(mix(meadow, look.dirt, worn.mul(0.55)));
+
+    // Blades: drawn out along the valley, so that they still show when looked at from low down.
+    const blades = patterns.sample(place.div(vec2(9, 64)).add(vec2(medium.r.mul(0.35), 0))).toVar();
+    const near = smoothstep(320, 50, far).toVar();
+    meadow.mulAssign(mix(float(1), smoothstep(0.32, 0.68, blades.g).mul(1.1).add(0.45), near));
+    const flowers = smoothstep(0.54, 0.62, large.g).mul(smoothstep(0.62, 0.7, blades.w)).mul(smoothstep(0.5, 0.6, small.z)).mul(near);
+    meadow.assign(mix(meadow, mix(look.flowersPale, look.flowersBright, smoothstep(0.45, 0.55, huge.r)), flowers.mul(0.8)));
+
     // Forest: crowns lighter than the gaps between them.
-    const crowns = patterns.sample(place.div(vec2(88, 96)).add(vec2(0.37, 0.11))).g;
-    const tufts = mix(float(0.5), patterns.sample(place.div(40)).g, close.mul(0.8).add(0.2));
-    const forest = look.pine.mul(smoothstep(0.32, 0.72, crowns.mul(0.5).add(tufts.mul(0.5))).mul(1.5).add(0.5));
+    const crownsAt = place.div(vec2(56, 64)).add(vec2(0.37, 0.11)).toVar();
+    const crowns = patterns.sample(crownsAt).g.toVar();
+    const tufts = mix(float(0.5), patterns.sample(place.div(32)).g, close.mul(0.8).add(0.2));
+    const forest = look.pine.mul(smoothstep(0.32, 0.72, crowns.mul(0.5).add(tufts.mul(0.5))).mul(0.8).add(0.5)).toVar();
+    // A crown is bright where the next step towards the sun is lower, and dark where it is higher.
+    const sunward = patterns.sample(crownsAt.add(normalize(sun.xz).mul(0.016))).g;
+    forest.mulAssign(crowns.sub(sunward).mul(1.3).add(1).clamp(0.6, 1.4));
+    // Up close: undergrowth in the shade of the trees.
+    forest.mulAssign(mix(float(1), smoothstep(0.36, 0.7, blades.g.mul(0.6).add(small.g.mul(0.4))).mul(1.1).add(0.3), near));
     const wooded = smoothstep(0.28, 0.62, cover.x.add(medium.r.sub(0.5).mul(0.7)));
     const result = mix(meadow, forest, wooded).toVar();
 
     // Rock in tilted beds, with grass left on the ledges.
-    const bedding = patterns.sample(side.div(look.beds)).toVar();
-    const beds = bedding.r;
-    const grain = mix(medium.g, patterns.sample(side.div(80)).g, upright);
-    const rock = mix(look.rockDark, look.rockLight, smoothstep(0.32, 0.7, mix(beds, grain, look.grain))).toVar();
-    rock.assign(mix(rock, look.band, smoothstep(0.56, 0.62, bedding.g).mul(look.bands)));
-    const bare = smoothstep(0.3, 0.62, cover.y.add(medium.g.sub(0.5).mul(0.8)));
+    const beds = patterns.sample(side.div(vec2(512, 170))).r;
+    const tilted = height.add(side.x.mul(look.tilt)).add(medium.r.mul(4)).add(large.r.mul(look.tilt).mul(272));
+    const layers = vec2(side.x, tilted).div(look.beds).toVar();
+    const strata = patterns.sample(layers).g.toVar();
+    const above = patterns.sample(layers.add(vec2(0, 0.011))).g;
+    // Upright joints. Only the deepest count, so that they melt away with distance instead of flickering.
+    const joints = patterns.sample(vec2(place.y.add(place.x.mul(0.2)).div(64), height.add(medium.r.mul(20)).div(260))).toVar();
+    const grain = mix(medium.g, joints.g, upright);
+    const tone = beds.mul(0.4).add(strata.mul(0.4)).add(grain.mul(0.2));
+    const rock = mix(look.rockDark, look.rockLight, smoothstep(0.36, 0.64, tone)).toVar();
+    rock.assign(mix(rock, look.rust, smoothstep(0.5, 0.68, large.r).mul(0.45)));
+    rock.assign(mix(rock, look.band, smoothstep(0.56, 0.62, strata).mul(look.bands)));
+    // The top of a bed catches the light, and the one below it lies in its shadow.
+    rock.mulAssign(strata.sub(above).mul(mix(1.1, 3.2, close)).add(1).clamp(0.5, 1.4));
+    rock.mulAssign(smoothstep(0.38, 0.28, joints.g).mul(upright).mul(0.5).oneMinus());
+    const bare = smoothstep(0.3, 0.62, cover.y.add(medium.g.sub(0.5).mul(0.5)).add(strata.sub(0.5).mul(0.7)));
     result.assign(mix(result, rock, bare));
 
     const warmth = look.riverLight.mul(exp(height.div(-6))).add(1).toVar();
@@ -108,19 +139,28 @@ function landMaterial({ patterns, look }: Air) {
     result.assign(mix(result, look.snow, smoothstep(0.35, 0.6, cover.z.add(medium.g.sub(0.5).mul(0.7)))));
 
     // The beach: pale stones, dark where the water has wet them.
-    const stones = mix(look.stonesDark, look.stonesLight, small.g).mul(warmth);
+    const stones = mix(look.stonesDark, look.stonesLight, small.g).toVar();
+    stones.mulAssign(mix(float(1), smoothstep(0.34, 0.62, small.z).mul(1.1).add(0.45), close));
+    const wash = height.add(medium.g.sub(0.5).mul(0.9)).toVar();
+    stones.assign(mix(look.wetSand, stones, smoothstep(0.3, 0.62, wash)));
+    // Under water: a pale bed. At the highest reach of the waves: a line of weed and driftwood.
+    stones.assign(mix(stones, look.bed.mul(small.g.add(0.5)), smoothstep(-0.05, -0.4, height)));
+    const drift = smoothstep(0.75, 0.95, wash).mul(smoothstep(1.2, 1, wash)).mul(smoothstep(0.46, 0.56, small.w));
+    stones.mulAssign(drift.mul(0.6).oneMinus());
+    stones.mulAssign(warmth);
     result.assign(mix(result, stones, smoothstep(0.35, 0.75, cover.w.add(medium.g.sub(0.5).mul(0.5)))));
-    result.mulAssign(smoothstep(0.05, 0.55, height).mul(0.55).add(0.45));
+    result.mulAssign(smoothstep(0.05, 0.55, height).mul(1 - WET_SHADE).add(WET_SHADE));
     return result;
   })();
 
   material.normalNode = Fn(() => {
+    // On cliffs they are wide and low, as ledges are.
     const bumps = (gap: number) =>
-      mix(patterns.sample(place.div(gap)).zw, patterns.sample(side.div(gap)).zw, upright).sub(0.5);
+      mix(patterns.sample(place.div(gap)).zw, patterns.sample(side.div(vec2(gap * 4, gap))).zw, upright).sub(0.5);
     const medium = bumps(128).toVar();
     const small = bumps(32);
-    const rough = cover.y.mul(1.5).add(0.3);
-    const bump = medium.mul(1.1).add(small.mul(smoothstep(700, 80, far)).mul(0.9)).mul(rough);
+    const rough = cover.y.mul(1.2).add(0.35).sub(cover.x.mul(0.2));
+    const bump = medium.mul(1.1).add(small.mul(smoothstep(700, 80, far)).mul(1.1)).mul(rough);
     return transformNormalToView(normalize(normalWorldGeometry.add(vec3(bump.x, 0, bump.y))));
   })();
   shadeBy(material, attribute<'float'>('sunlit', 'float'));
@@ -144,7 +184,13 @@ function waterMaterial(air: Air, seen: TextureNode) {
     const b = patterns.sample(place.div(128).sub(vec2(clock.mul(0.007), clock.mul(-0.011)))).zw.sub(0.5);
     // Wind reaches some of the water and leaves the rest smooth.
     const wind = smoothstep(0.36, 0.66, patterns.sample(place.div(512)).r).mul(0.8).add(0.35).toVar();
-    const tilt = a.mul(0.7).add(b).mul(0.2).mul(wind).div(calm).toVar();
+    // Gusts leave long lanes of rougher and smoother water, a little across the valley.
+    const lanes = patterns.sample(vec2(place.x.add(place.y.mul(0.25)).div(128), place.y.div(1024)).add(vec2(clock.mul(0.004), 0))).g.toVar();
+    wind.mulAssign(smoothstep(0.34, 0.62, lanes).mul(0.95).add(0.45));
+    // The finest ripples, only where they are near enough to be seen.
+    const fine = patterns.sample(place.div(8).add(vec2(clock.mul(0.055), clock.mul(-0.032)))).toVar();
+    const ripples = fine.zw.sub(0.5).mul(smoothstep(170, 25, far)).mul(0.55);
+    const tilt = a.mul(0.7).add(b).add(ripples).mul(0.2).mul(wind).div(calm).toVar();
     const normal = normalize(vec3(tilt.x, 1, tilt.y)).toVar();
     const toEye = normalize(cameraPosition.sub(positionWorld)).toVar();
     const facing = max(dot(normal, toEye), 0);
@@ -169,46 +215,59 @@ function waterMaterial(air: Air, seen: TextureNode) {
     mirrored.assign(mirrored.mul(open).add(land));
 
     // Looking down, the lake shows its own colour: the bed near the shore and green-blue farther out.
-    const depths = mix(look.shallows, look.depths, smoothstep(0, 5, deep));
+    const depths = mix(look.shallows, look.depths, smoothstep(0, 5, deep)).toVar();
+    depths.assign(mix(depths, look.shelf, smoothstep(0.4, 2.2, deep).mul(smoothstep(7, 2.6, deep)).mul(0.6)));
     const result = mix(depths, mirrored, shine.mul(0.94).add(0.03)).toVar();
 
     // The sun, broken up by the ripples.
     const half = normalize(toEye.add(sun));
     const glint = max(dot(normal, half), 0).toVar();
-    const sparkle = patterns.sample(place.div(9).add(vec2(clock.mul(0.05), clock.mul(-0.03)))).g;
-    const glitter = pow(glint, 700).mul(22).mul(smoothstep(0.46, 0.7, sparkle)).add(pow(glint, 90).mul(0.55));
+    // Two patterns drift past each other, and it flashes where the bright parts of both meet.
+    const across = patterns.sample(place.div(16).add(vec2(clock.mul(-0.03), clock.mul(0.021)))).g;
+    const sparkle = smoothstep(0.52, 0.64, fine.g.mul(0.55).add(across.mul(0.45)));
+    const glitter = pow(glint, 700).mul(34).mul(sparkle).add(pow(glint, 90).mul(sparkle.mul(0.5).add(0.32)));
     result.addAssign(look.glitter.mul(glitter));
 
     // Small waves break in a thin, uneven line along the shore.
     const wash = patterns.sample(place.div(24).add(vec2(clock.mul(0.012), 0))).g;
     const edge = smoothstep(0.55, 0.05, deep.add(wash.sub(0.5).mul(1.1)));
-    return mix(result, look.foam, edge.mul(0.4));
+    // Behind it more lines come in, one after another, and die away at the shore.
+    const wave = deep.mul(0.85).add(clock.mul(0.16)).add(wash.sub(0.5).mul(1.6)).fract();
+    const crest = smoothstep(0.6, 0.92, wave).mul(smoothstep(1, 0.95, wave));
+    const lines = crest.mul(smoothstep(2.4, 0.5, deep)).mul(smoothstep(0.42, 0.52, fine.g.mul(0.5).add(wash.mul(0.5))));
+    const reach = smoothstep(600, 150, far);
+    return mix(result, look.foam, max(edge.mul(0.55), lines.mul(reach).mul(0.8)));
   })();
-  material.opacityNode = smoothstep(0.02, 1.1, deep).mul(0.75).add(smoothstep(0, 0.12, deep).mul(0.25));
+  // The bed shows through where it is shallow, unless the water is seen so flat that it only mirrors.
+  const flat = pow(normalize(cameraPosition.sub(positionWorld)).y.oneMinus(), 6);
+  const thick = smoothstep(0, 3.6, deep).mul(0.8).add(smoothstep(0, 0.12, deep).mul(0.2));
+  material.opacityNode = mix(thick, smoothstep(0, 0.5, deep), flat);
   return material;
 }
 
 /** Peaks beyond the valley. They keep their distance, as distant things seem to. */
 function peakShape({ base, crest: most, form }: Setting['peaks']) {
-  const across = 150;
-  const rings = 9;
+  const across = 320;
+  const rings = 21;
+  /** Rings are this much of the way between the broad folds of the land. */
+  const fold = 8 / (rings - 1);
   const points: number[] = [];
   const order: number[] = [];
   const heightOf = (angle: number, ring: number) => {
     const t = angle * 9;
     let crest = 0;
-    for (let i = 0, size = 0.55; i < 5; i++, size *= 0.52) {
-      crest += (1 - Math.abs(noise(t * 2 ** i * 0.55 + i * 9, ring * 0.45 * 1.6 ** i + 3, 256, 256))) ** 2 * size;
+    for (let i = 0, size = 0.55; i < 6; i++, size *= 0.52) {
+      crest += (1 - Math.abs(noise(t * 2 ** i * 0.55 + i * 9, ring * fold * 0.45 * 1.6 ** i + 3, 256, 256))) ** 2 * size;
     }
     const shape = Math.sin((ring / (rings - 1)) * Math.PI);
     if (form === 'tables') {
-      const land = noise(t * 0.9, ring * 0.3 + 5, 256, 256) + 0.25 * noise(t * 5, ring + 9, 256, 256);
+      const land = noise(t * 0.9, ring * fold * 0.3 + 5, 256, 256) + 0.25 * noise(t * 5, ring * fold + 9, 256, 256);
       return -120 + (base * smooth(-0.1, 0, land) + most * smooth(0.22, 0.3, land)) * Math.min(1, shape * 2.2);
     }
     if (form === 'cones') {
       // Three volcanoes, whose tops have fallen in, above low hills.
       for (const [place, wide, tall] of [[-5.5, 5.5, 0.55], [1.5, 5.5, 1], [8.5, 5.5, 0.5]]) {
-        const up = 1 - Math.hypot(t - place, (ring - 4) * 0.55) / wide;
+        const up = 1 - Math.hypot(t - place, (ring * fold - 4) * 0.55) / wide;
         crest = Math.max(crest * 0.35, up > 0 ? tall * Math.min(up, 0.86) ** 1.3 * 1.4 : 0);
       }
     }
@@ -217,7 +276,7 @@ function peakShape({ base, crest: most, form }: Setting['peaks']) {
   for (let ring = 0; ring < rings; ring++) {
     for (let i = 0; i <= across; i++) {
       const angle = (i / across - 0.5) * Math.PI * 1.25;
-      const radius = 4600 + ring * 560;
+      const radius = 4600 + ring * fold * 560;
       points.push(Math.sin(angle) * radius, heightOf(angle, ring), -Math.cos(angle) * radius);
       if (ring && i) {
         const at = ring * (across + 1) + i;
@@ -241,7 +300,9 @@ function peakMaterial(air: Air) {
     const height = positionWorld.y;
     const rough = patterns.sample(vec2(positionWorld.x.add(positionWorld.z), height.mul(1.6)).div(2400)).g;
     const facing = max(dot(normalize(normalWorldGeometry), sun), 0);
-    const snow = smoothstep(760, 1150, height.add(rough.sub(0.5).mul(1300)));
+    // Snow does not stay where it is steep, which lets the ridges show.
+    const steep = smoothstep(0.62, 0.36, normalWorldGeometry.y.add(rough.sub(0.5).mul(0.5)));
+    const snow = smoothstep(760, 1150, height.add(rough.sub(0.5).mul(1300))).mul(steep.mul(0.75).oneMinus());
     const ground = mix(look.peakRock, look.peakSnow, snow);
     const lit = ground.mul(look.sunlight.mul(facing).add(look.skylight));
     // Mist fills the valleys between them and thins towards the tops.

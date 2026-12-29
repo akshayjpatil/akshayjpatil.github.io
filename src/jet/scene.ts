@@ -22,6 +22,7 @@ import { clamp, mix, smooth } from './noise';
 import { createPlanes, ENGINE, MOST_ENEMIES, WING_TIP } from './planes';
 import { plainOf } from './plain';
 import { createPlants, createSkins, SHADOW_LAYER, type Skins } from './plants';
+import type { LOOK, Post } from './post';
 import { settings, type Setting } from './settings';
 import { surveyLand, type FirstSurvey, type Surveyed } from './survey';
 
@@ -33,10 +34,13 @@ const SHADOW_SIZE = 1024;
 /** Behind the jet, and above it. */
 const CHASE = { back: 25, up: 5.6, ahead: 90 };
 
-const TRACER = [0.35, 5, 4.2] as const;
-const SHOT = [5, 0.55, 0.12] as const;
-const AFTERBURNER = [3.4, 1.3, 0.5] as const;
-const VAPOUR = [0.9, 0.95, 1] as const;
+const TRACER = [0.02, 2.4, 1.9] as const;
+const MUZZLE = [4.5, 3, 1.3] as const;
+const SHOT = [2.7, 0.04, 0.03] as const;
+const NOZZLE = [3, 1.5, 0.7] as const;
+const VAPOUR = [0.95, 0.98, 1] as const;
+/** Where the guns are, on each side of the jet's middle. */
+const GUN = { x: 1.25, y: 0.25, z: -4.2 };
 const SIGHT = [1.5, 1.6, 1.6] as const;
 const EMBER = [7, 1.9, 0.3] as const;
 /** How many embers rise around the jet over lava, and the space that they fill. */
@@ -59,8 +63,8 @@ interface Scenery {
   plants: ReturnType<ReturnType<typeof createPlants>>[];
   peaks: Mesh;
   map: ReturnType<typeof createGround>['map'];
-  /** The renderer that has got it ready to draw. */
-  warmFor?: WebGPURenderer;
+  /** What has got it ready to draw: a renderer, or the glow and grading of one. */
+  warmFor?: WebGPURenderer | Post;
 }
 
 /** Makes a stage from its numbers, stopping often so that no picture is late. */
@@ -105,7 +109,7 @@ export class World {
   simple = false;
   /** Draws every material's plain stand-in. */
   private plain = false;
-  readonly effects = new Effects();
+  readonly effects: Effects;
   readonly camera = new PerspectiveCamera(45, 1, 0.5, 14000);
   private readonly scene = new Scene();
   private readonly sun = new DirectionalLight();
@@ -124,6 +128,13 @@ export class World {
   private splashIn = 0;
   private trails: { left: Vector3; right: Vector3; strength: number }[] = [];
   private narrow = false;
+  private post: Post | null = null;
+  /** The renderer that the glow and grading have been asked for. */
+  private postFor: WebGPURenderer | null = null;
+  private postReady = Promise.resolve();
+  private enemiesFor: WebGPURenderer | null = null;
+  /** How strong the glow and grading are, once they are there. */
+  private grading: typeof LOOK | null = null;
 
   /** The stage that is seen, counted from 0. */
   shown = 0;
@@ -143,6 +154,7 @@ export class World {
     lake: Scenery,
     private readonly planes: ReturnType<typeof createPlanes>,
   ) {
+    this.effects = new Effects(air);
     const { scene, sun, sky } = this;
     scene.fogNode = air.fog;
     sun.intensity = Math.PI;
@@ -192,34 +204,56 @@ export class World {
 
   private async make(stage: number) {
     let scenery = this.sceneries[stage];
-    if (scenery && scenery.warmFor === this.renderer) return;
     if (!scenery) {
       const surveyed = await surveyLand(stages[stage].id);
       scenery = await createScenery(stage, surveyed, this.surfaces, this.skins, this.air);
       if (this.plain) this.dressPlainly(scenery.group);
     }
-    // What is on show already gets ready by being drawn.
-    if (stage !== this.shown) await this.warm(scenery);
+    await this.warm(stage, scenery);
     this.sceneries[stage] = scenery;
   }
 
+  /** What draws the world now. Each gets its materials ready in its own way. */
+  private get drawer() {
+    return this.post?.renderer === this.renderer ? this.post : this.renderer;
+  }
+
   /** Has the graphics card take in a stage that is not shown yet, a little at a time. */
-  private async warm(scenery: Scenery) {
-    const { renderer } = this;
-    if (!renderer) return;
-    // Only what is seen gets ready, so for now that is all of it, and from everywhere.
+  private async warm(stage: number, scenery: Scenery) {
+    await this.postReady;
+    const { drawer, renderer, scene, camera } = this;
+    // What is on show already gets ready by being drawn.
+    if (!drawer || !renderer || stage === this.shown || scenery.warmFor === drawer) return;
+    // What to get ready is listed at once, and only what is seen counts. So the new stage
+    // takes the place of the old one for that moment, all of it, before the next picture.
+    const { group } = scenery;
+    const old = this.sceneries[this.shown]!.group;
     const hidden: Object3D[] = [];
     const culled: Object3D[] = [];
-    scenery.group.traverse((thing) => {
+    group.traverse((thing) => {
       if (!thing.visible) hidden.push(thing);
       if (thing.frustumCulled) culled.push(thing);
       thing.visible = true;
       thing.frustumCulled = false;
     });
-    await renderer.compileAsync(scenery.group, this.camera, this.scene).catch(() => {});
+    old.visible = false;
+    scene.add(group);
+    const work = drawer === renderer ? renderer.compileAsync(scene, camera) : (drawer as Post).prepare();
+    group.removeFromParent();
+    old.visible = true;
     for (const thing of hidden) thing.visible = false;
     for (const thing of culled) thing.frustumCulled = true;
-    scenery.warmFor = renderer;
+    await work.catch(() => {});
+    scenery.warmFor = drawer;
+    // What draws the world may have changed in the meantime.
+    if (this.drawer !== drawer) await this.warm(stage, scenery);
+  }
+
+  /** Gets the stages that wait their turn ready again, after what draws them has changed. */
+  private warmAgain() {
+    this.sceneries.forEach((scenery, stage) => {
+      if (scenery && stage && stage !== this.shown) void this.load(stage);
+    });
   }
 
   /** Changes to a stage at once. It has to be loaded. */
@@ -243,6 +277,8 @@ export class World {
 
   private putUp({ setting: { look }, group, map }: Scenery) {
     const { sun, sky } = this;
+    this.effects.overLava = this.shown === LAVA;
+    this.grade();
     this.scene.add(group);
     this.surfaces.seen.value = map;
     this.air.wear(look);
@@ -250,6 +286,12 @@ export class World {
     sun.color.setRGB(...look.sunlight);
     sky.color.setRGB(...look.skylight);
     sky.groundColor.setRGB(...look.bounce);
+  }
+
+  /** Sets the glow and grading to what suits the stage. */
+  private grade() {
+    const { picture } = settings[stages[this.shown].id];
+    for (const [name, part] of Object.entries(this.grading ?? {})) part.value = picture[name as keyof typeof picture];
   }
 
   /** Gives back the memory of a stage. Its materials belong to all of them, but for those of the lava. */
@@ -271,8 +313,11 @@ export class World {
     this.sun.castShadow = false;
     this.dressPlainly(this.scene);
     for (const scenery of this.sceneries) {
-      if (scenery) this.dressPlainly(scenery.group);
+      if (!scenery) continue;
+      this.dressPlainly(scenery.group);
+      scenery.warmFor = undefined;
     }
+    this.warmAgain();
   }
 
   private dressPlainly(all: Object3D) {
@@ -289,7 +334,42 @@ export class World {
   async prepare(renderer: WebGPURenderer) {
     this.renderer = renderer;
     this.pose(null);
+    if (!this.simple) await this.addPost(renderer);
+    if (this.post) return;
     await renderer.compileAsync(this.scene, this.camera);
+  }
+
+  /**
+   * Gets the enemies ready while nothing is waiting, or they would hold up the
+   * frame that first shows them. The next picture hides them again.
+   */
+  private readyEnemies(renderer: WebGPURenderer) {
+    this.enemiesFor = renderer;
+    for (const { mesh } of Object.values(this.planes.enemies)) mesh.visible = true;
+    void this.post?.prepare().catch(() => {});
+  }
+
+  /** Adds the glow and grading. A new renderer needs its own, and the world is drawn without until then. */
+  private addPost(renderer: WebGPURenderer) {
+    if (this.postFor === renderer) return this.postReady;
+    this.postFor = renderer;
+    return (this.postReady = this.loadPost(renderer));
+  }
+
+  private async loadPost(renderer: WebGPURenderer) {
+    try {
+      this.post?.close();
+      this.post = null;
+      const { createPost, LOOK } = await import('./post');
+      this.grading = LOOK;
+      this.grade();
+      if (this.postFor !== renderer) return;
+      const post = await createPost(renderer, this.scene, this.camera);
+      if (this.postFor !== renderer || this.simple) return post.close();
+      this.post = post;
+    } catch {
+      // The world is still whole without them.
+    }
   }
 
   /** Back to the view before a flight. */
@@ -364,14 +444,15 @@ export class World {
     for (const event of events) {
       if (!('x' in event)) continue;
       this.place(event.x, event.y, event.z, at);
+      if (event.type === 'tracer') this.effects.firing = 1;
       if (event.type === 'spark') this.effects.spark(at);
       if (event.type === 'kill') this.effects.explode(at, 40, event.kind === 'gunner' ? 1.4 : 1);
       if (event.type === 'hurt') {
-        this.effects.spark(at);
+        this.effects.spark(at, -speed);
         this.shake = calm ? 0 : 1;
       }
       if (event.type === 'over') {
-        this.effects.explode(at, -30, 1.3);
+        this.effects.explode(at, -30, 1.05);
         this.hidden = true;
       }
     }
@@ -381,10 +462,12 @@ export class World {
       this.effects.trail(this.onJet(-1, 0.2, 5, at));
     }
     // Water kicked up by flying low.
-    if (flying && player.y < 13 && this.shown !== LAVA && (this.splashIn -= dt) <= 0) {
-      this.splashIn = 0.035;
+    if (flying && player.y < 13.5 && this.shown !== LAVA && (this.splashIn -= dt) <= 0) {
+      this.splashIn = 0.022;
       const side = Math.random() < 0.5 ? -1 : 1;
-      this.effects.splash(this.place(player.x + side * 3, 0.4, -9, at), side);
+      // Ahead of the jet, because the camera does not see the water right below it.
+      const ahead = 13 + Math.random() * 20;
+      this.effects.splash(this.place(player.x + side * (9.5 - ahead * 0.17), 0.5, ahead, at), side);
     }
 
     const pull = clamp(Math.abs(this.roll) * 1.3 + Math.abs(this.pitch) * 1.6 - 0.35, 0, 1);
@@ -392,7 +475,7 @@ export class World {
     if (!this.hidden && dt > 0) {
       const [x, y, z] = WING_TIP;
       this.trails.push({ left: this.onJet(-x, y, z), right: this.onJet(x, y, z), strength: pull });
-      if (this.trails.length > 16) this.trails.shift();
+      if (this.trails.length > 30) this.trails.shift();
     } else {
       this.trails.shift();
     }
@@ -546,18 +629,30 @@ export class World {
 
     if (!this.hidden) {
       const [x, y, z] = ENGINE;
+      // Longer the faster it goes, and in a turn.
+      const length = 4.4 + this.chase * 1.6 + Math.abs(this.roll) * 0.8;
       for (const side of [-1, 1]) {
-        const flicker = 1 + 0.12 * Math.sin(this.seconds * 60 + side);
-        this.onJet(x * side, y, z, a);
-        effects.streak(a, this.onJet(x * side, y, z + 2.6 * flicker, b), 0.3, AFTERBURNER);
-        effects.glow(a, 0.7, AFTERBURNER, 0.4);
+        const flicker = 1 + 0.05 * Math.sin(this.seconds * 60 + side) + 0.04 * Math.sin(this.seconds * 37 - side);
+        this.onJet(x * side, y, z - 0.15, a);
+        effects.flame(a, this.onJet(x * side, y, z + length * flicker, b), 0.62, 0.95 * flicker);
+        effects.glow(a, 0.5, NOZZLE, 0.45, 0.5);
       }
-      for (let i = 1; i < this.trails.length; i++) {
-        const [older, newer] = [this.trails[i - 1], this.trails[i]];
-        const strength = newer.strength * (i / this.trails.length) * 0.4;
-        if (strength < 0.02) continue;
-        effects.streak(older.left, newer.left, 0.13, VAPOUR, strength, strength);
-        effects.streak(older.right, newer.right, 0.13, VAPOUR, strength, strength);
+      this.drawVapour(a, b);
+      if (effects.firing) {
+        for (const side of [-1, 1]) {
+          const reach = 1.1 + effects.firing;
+          this.onJet(GUN.x * side, GUN.y, GUN.z, a);
+          effects.bolt(a, this.onJet(GUN.x * side * 1.15, GUN.y + 0.1, GUN.z - reach, b), 0.3, MUZZLE, effects.firing);
+          effects.glow(a, 0.55, MUZZLE, effects.firing, 1);
+        }
+      }
+      // The water is swept white where a low jet passes over it.
+      const low = game && !game.over && this.shown !== LAVA ? smooth(15, 9.5, this.player.y) * this.chase : 0;
+      if (low > 0.02) {
+        for (const side of [-1, 1]) {
+          this.place(this.player.x + side * 1.5, 0.3, 42, a);
+          effects.wake(a, this.place(this.player.x + side * 11, 0.3, -14, b), 4.6, low * 0.85);
+        }
       }
     }
 
@@ -579,22 +674,68 @@ export class World {
       }
     }
     for (const { x, y, z, vx, vy, vz } of game?.tracers ?? []) {
-      const back = 13 / vz;
-      this.place(x, y, z, a);
-      this.place(x - vx * back, y - vy * back, z - 13, b);
-      effects.streak(b, a, 0.3, TRACER, 1, 0.8);
+      const back = Math.min(13, z + 2) / vz;
+      // One from each side of the jet, meeting where the sights are.
+      const apart = GUN.x * Math.max(0.2, 1 - z / 110);
+      const size = 0.28 + z * 0.0022;
+      for (const side of [-apart, apart]) {
+        this.place(x + side, y, z, a);
+        this.place(x + side - vx * back, y - vy * back, z - vz * back, b);
+        effects.bolt(b, a, size, TRACER, 1, 0.7);
+      }
     }
     for (const { x, y, z } of game?.shots ?? []) {
       this.place(x, y, z, a);
-      effects.glow(a, 2.4, SHOT, 0.25);
-      effects.streak(a, this.place(x, y, z + 5, b), 0.75, SHOT, 1, 0.95);
+      // Never too small to notice, however far away it is.
+      const size = Math.max(1.5, (z + CHASE.back) * 0.011);
+      const pulse = Math.sin(this.seconds * 24);
+      effects.bolt(a, this.place(x, y, z + 9, b), size * 0.6, SHOT, 0.7, 0.6);
+      effects.glow(a, size * (1.12 + pulse * 0.14), SHOT, 1, 1, 0.85);
+      effects.ring(a, size * (1.75 + pulse * 0.25), SHOT, 0.8, 0.8);
     }
     effects.end();
+  }
+
+  /** Vapour behind the wing tips, and over the wings in a hard turn. */
+  private drawVapour(a: Vector3, b: Vector3) {
+    const { effects, trails } = this;
+    const most = trails.length - 1;
+    // It is thickest a little behind the wing, and widens as it fades.
+    const seen = (i: number) => (trails[i].strength * 0.85 * (i / most) ** 1.4) * smooth(-0.5, 3, most - i);
+    for (let i = 1; i <= most; i++) {
+      const [first, last] = [seen(i - 1), seen(i)];
+      if (first + last < 0.02) continue;
+      const wide = 0.09 + 0.26 * (1 - i / most);
+      const narrow = (wide + 0.26 / most) / wide;
+      effects.vapour(trails[i - 1].left, trails[i].left, wide, VAPOUR, first, last, narrow);
+      effects.vapour(trails[i - 1].right, trails[i].right, wide, VAPOUR, first, last, narrow);
+    }
+    const strength = smooth(0.35, 1, trails[most]?.strength ?? 0) * 0.5;
+    if (strength < 0.02) return;
+    for (const side of [-1, 1]) {
+      this.onJet(side * 1.1, 0.55, 0.2, a);
+      this.onJet(side * 3.1, 0.6, 1.8, b);
+      effects.vapour(a, b, 0.75, VAPOUR, 0, strength, 0.7);
+      effects.vapour(b, this.onJet(side * 5.3, 0.15, 3.6, a), 0.75, VAPOUR, strength, 0, 1);
+    }
   }
 
   draw(renderer: WebGPURenderer, game: Game | null) {
     this.renderer = renderer;
     this.pose(game);
+    if (this.simple) {
+      if (this.post) {
+        this.post.close();
+        this.post = null;
+        this.warmAgain();
+      }
+    }
+    if (this.post?.renderer === renderer) {
+      this.post.render();
+      if (this.enemiesFor !== renderer) this.readyEnemies(renderer);
+      return;
+    }
     renderer.render(this.scene, this.camera);
+    if (this.postFor !== renderer && !this.simple) void this.addPost(renderer);
   }
 }

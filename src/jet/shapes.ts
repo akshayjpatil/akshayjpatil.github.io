@@ -201,13 +201,14 @@ function floe() {
 /** The lake's own shapes are in `plants.ts`, and stand in for any that a stage leaves out. */
 export const shapesOf = (stage: StageId): Partial<Shapes> => {
   if (stage === 'canyon') {
-    return { conifers: [cactus(true), cactus(false)], broadleaves: [tuft(26), tuft(9)] };
+    return { conifers: [cactus(true), cactus(false)], broadleaves: [tuft(26), tuft(9)], saplings: [cactus(false)] };
   }
   if (stage === 'fjord') {
     return {
       conifers: [snowySpruce(5, 6), snowySpruce(3, 3)],
       broadleaves: [iceberg(1), iceberg(0)],
       rocks: [floe()],
+      saplings: [snowySpruce(3, 4)],
     };
   }
   if (stage === 'lava') {

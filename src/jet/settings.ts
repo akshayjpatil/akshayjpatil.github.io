@@ -36,26 +36,37 @@ export interface Look {
 
   meadowDamp: Rgb;
   meadowDry: Rgb;
+  tussock: Rgb;
+  dirt: Rgb;
+  flowersPale: Rgb;
+  flowersBright: Rgb;
   pine: Rgb;
   rockDark: Rgb;
   rockLight: Rgb;
-  /** Metres that the pattern of the rock's beds covers, along and up. */
+  rust: Rgb;
+  /** Metres that the pattern of the rock's beds covers, along and up, and how steeply they tilt. */
   beds: readonly [along: number, up: number];
-  /** How much finer specks show in the rock, next to its beds. */
-  grain: number;
+  tilt: number;
   /** Some beds are of another colour, by this much. */
   bands: number;
   band: Rgb;
   snow: Rgb;
   stonesDark: Rgb;
   stonesLight: Rgb;
+  wetSand: Rgb;
+  /** What lies on the bottom of the water. */
+  bed: Rgb;
   /** How much a glowing river lights the banks. */
   riverLight: Rgb;
 
   shallows: Rgb;
   depths: Rgb;
+  /** Between the two. */
+  shelf: Rgb;
   glitter: Rgb;
   foam: Rgb;
+  /** What shines up at the belly of a jet. */
+  below: Rgb;
 
   peakRock: Rgb;
   peakSnow: Rgb;
@@ -73,8 +84,13 @@ export interface Look {
   stoneLow: Rgb;
   stoneHigh: Rgb;
   wood: Rgb;
+  deadWood: Rgb;
+  grassGreen: Rgb;
+  grassStraw: Rgb;
   /** How much plants give way to the wind. */
   sway: number;
+  /** How much their outlines vary. */
+  bend: number;
 
   /** Colours of the land seen from far above, which the water mirrors. */
   meadowAbove: Rgb;
@@ -87,12 +103,18 @@ export interface Look {
   forestPlain: Rgb;
 }
 
+/** What the camera adds: see `LOOK` in `post.ts`. */
+export type Picture = Record<'glow' | 'glowFrom' | 'contrast' | 'colour' | 'corners', number>;
+
 export interface Setting {
   /** How far along the valley a flight arrives, where the view is good. */
   start: number;
   look: Look;
+  picture: Picture;
   /** How large what stands here is, next to what stands by the lake. 0 is none. */
   growth: { conifers: number; broadleaves: number; bushes: number; rocks: number };
+  /** What is only seen from near: grass, young trees between the grown ones, and the share that are dead. */
+  undergrowth: { grass: boolean; saplings: boolean; snags: number };
   /** Pieces of ice in the water. */
   afloat: { bergs: number; floes: number };
   /** Signs of people. */
@@ -143,22 +165,31 @@ const lake: Look = {
 
   meadowDamp: [0.085, 0.128, 0.034],
   meadowDry: [0.29, 0.232, 0.085],
+  tussock: [0.06, 0.1, 0.022],
+  dirt: [0.15, 0.108, 0.066],
+  flowersPale: [0.82, 0.78, 0.68],
+  flowersBright: [0.8, 0.5, 0.05],
   pine: [0.034, 0.062, 0.03],
   rockDark: [0.115, 0.108, 0.105],
   rockLight: [0.34, 0.31, 0.28],
-  beds: [420, 170],
-  grain: 0.5,
+  rust: [0.3, 0.215, 0.15],
+  beds: [1024, 150],
+  tilt: 0.125,
   bands: 0,
   band: NONE,
   snow: [0.78, 0.82, 0.88],
   stonesDark: [0.2, 0.175, 0.14],
   stonesLight: [0.4, 0.36, 0.3],
+  wetSand: [0.105, 0.088, 0.066],
+  bed: [0.3, 0.275, 0.17],
   riverLight: NONE,
 
   shallows: [0.17, 0.185, 0.12],
   depths: [0.012, 0.062, 0.072],
+  shelf: [0.06, 0.19, 0.165],
   glitter: [1, 0.8, 0.52],
-  foam: [0.72, 0.76, 0.78],
+  foam: [0.82, 0.86, 0.87],
+  below: [0.07, 0.11, 0.1],
 
   peakRock: [0.1, 0.12, 0.12],
   peakSnow: [0.75, 0.8, 0.88],
@@ -173,7 +204,11 @@ const lake: Look = {
   stoneLow: [0.13, 0.125, 0.12],
   stoneHigh: [0.31, 0.28, 0.25],
   wood: [0.1, 0.075, 0.055],
+  deadWood: [0.26, 0.235, 0.205],
+  grassGreen: [0.075, 0.12, 0.03],
+  grassStraw: [0.27, 0.215, 0.085],
   sway: 1,
+  bend: 1,
 
   meadowAbove: [0.16, 0.17, 0.06],
   forestAbove: [0.03, 0.055, 0.028],
@@ -209,20 +244,29 @@ const canyon: Look = {
 
   meadowDamp: [0.3, 0.135, 0.06],
   meadowDry: [0.5, 0.265, 0.125],
+  tussock: [0.24, 0.17, 0.065],
+  dirt: [0.4, 0.17, 0.075],
+  flowersPale: [0.56, 0.42, 0.24],
+  flowersBright: [0.62, 0.36, 0.1],
   pine: [0.12, 0.1, 0.045],
   rockDark: [0.2, 0.055, 0.028],
   rockLight: [0.52, 0.2, 0.085],
-  beds: [4200, 150],
-  grain: 0.3,
+  rust: [0.46, 0.13, 0.05],
+  beds: [4096, 150],
+  tilt: 0.015,
   bands: 0.75,
   band: [0.6, 0.31, 0.17],
   stonesDark: [0.27, 0.14, 0.075],
   stonesLight: [0.5, 0.31, 0.18],
+  wetSand: [0.17, 0.09, 0.05],
+  bed: [0.3, 0.2, 0.105],
 
   shallows: [0.235, 0.15, 0.075],
   depths: [0.062, 0.078, 0.036],
+  shelf: [0.15, 0.125, 0.06],
   glitter: [1, 0.72, 0.4],
   foam: [0.66, 0.55, 0.42],
+  below: [0.2, 0.12, 0.07],
 
   peakRock: [0.36, 0.14, 0.07],
   peakSnow: [0.5, 0.25, 0.14],
@@ -234,9 +278,13 @@ const canyon: Look = {
   leafLow: [0.09, 0.085, 0.032],
   leafHigh: [0.21, 0.165, 0.062],
   leafGlow: [1.4, 1.1, 0.4],
+  deadWood: [0.3, 0.2, 0.13],
+  grassGreen: [0.2, 0.17, 0.06],
+  grassStraw: [0.42, 0.28, 0.11],
   stoneLow: [0.26, 0.095, 0.05],
   stoneHigh: [0.52, 0.24, 0.12],
   sway: 0,
+  bend: 0.12,
 
   meadowAbove: [0.42, 0.2, 0.09],
   forestAbove: [0.13, 0.105, 0.045],
@@ -271,11 +319,16 @@ const fjord: Look = {
 
   meadowDamp: [0.5, 0.56, 0.62],
   meadowDry: [0.68, 0.73, 0.79],
+  tussock: [0.6, 0.67, 0.74],
+  dirt: [0.36, 0.4, 0.45],
+  flowersPale: [0.86, 0.9, 0.95],
+  flowersBright: [0.86, 0.9, 0.95],
   pine: [0.2, 0.25, 0.28],
   rockDark: [0.075, 0.084, 0.1],
   rockLight: [0.27, 0.29, 0.325],
-  beds: [1300, 92],
-  grain: 0.35,
+  rust: [0.13, 0.15, 0.18],
+  beds: [1300, 100],
+  tilt: 0.03,
   // Snow that clings to the cliffs.
   bands: 0.42,
   band: [0.7, 0.77, 0.86],
@@ -283,11 +336,15 @@ const fjord: Look = {
   // The glaciers, whose ice is blue where it is old.
   stonesDark: [0.2, 0.42, 0.56],
   stonesLight: [0.62, 0.8, 0.9],
+  wetSand: [0.12, 0.2, 0.26],
+  bed: [0.13, 0.22, 0.25],
 
   shallows: [0.03, 0.09, 0.11],
   depths: [0.006, 0.026, 0.04],
+  shelf: [0.03, 0.13, 0.155],
   glitter: [1, 0.82, 0.68],
   foam: [0.74, 0.82, 0.88],
+  below: [0.07, 0.1, 0.13],
 
   peakRock: [0.12, 0.15, 0.2],
   peakSnow: [0.82, 0.86, 0.94],
@@ -302,6 +359,7 @@ const fjord: Look = {
   stoneLow: [0.72, 0.82, 0.9],
   stoneHigh: [0.9, 0.95, 1],
   wood: [0.76, 0.82, 0.9],
+  deadWood: [0.2, 0.2, 0.21],
   sway: 0,
 
   meadowAbove: [0.6, 0.66, 0.72],
@@ -338,17 +396,26 @@ const lava: Look = {
 
   meadowDamp: [0.018, 0.016, 0.017],
   meadowDry: [0.042, 0.038, 0.038],
+  tussock: [0.012, 0.011, 0.012],
+  dirt: [0.05, 0.03, 0.026],
+  flowersPale: [0.06, 0.05, 0.05],
+  flowersBright: [0.06, 0.05, 0.05],
   pine: [0.02, 0.017, 0.016],
   rockDark: [0.012, 0.011, 0.013],
   rockLight: [0.075, 0.066, 0.066],
+  rust: [0.07, 0.034, 0.028],
   // There is no snow here. In its place is rock that still glows.
   snow: [4.5, 0.55, 0.03],
   stonesDark: [0.02, 0.016, 0.016],
   stonesLight: [0.07, 0.055, 0.05],
+  wetSand: [0.03, 0.02, 0.018],
+  bed: [0.05, 0.02, 0.015],
   riverLight: [7, 1.35, 0.2],
 
   shallows: [1.9, 0.3, 0.03],
   depths: [1.5, 0.22, 0.02],
+  shelf: [1.5, 0.22, 0.02],
+  below: [0.55, 0.12, 0.03],
 
   peakRock: [0.05, 0.03, 0.04],
   peakSnow: [0.09, 0.07, 0.09],
@@ -363,7 +430,9 @@ const lava: Look = {
   stoneLow: [0.05, 0.026, 0.021],
   stoneHigh: [0.14, 0.07, 0.052],
   wood: [0.03, 0.024, 0.022],
+  deadWood: [0.03, 0.024, 0.022],
   sway: 0,
+  bend: 0.5,
 
   meadowAbove: [0.03, 0.026, 0.026],
   forestAbove: [0.02, 0.017, 0.016],
@@ -378,7 +447,9 @@ export const settings: Record<StageId, Setting> = {
   lake: {
     start: 190,
     look: lake,
+    picture: { glow: 0.22, glowFrom: 2.6, contrast: 0.14, colour: 1.1, corners: 0.16 },
     growth: { conifers: 1, broadleaves: 1, bushes: 1, rocks: 1 },
+    undergrowth: { grass: true, saplings: true, snags: 0.035 },
     afloat: { bergs: 0, floes: 0 },
     homes: true,
     boats: 3,
@@ -387,7 +458,9 @@ export const settings: Record<StageId, Setting> = {
   canyon: {
     start: 300,
     look: canyon,
+    picture: { glow: 0.2, glowFrom: 2.8, contrast: 0.16, colour: 1.08, corners: 0.18 },
     growth: { conifers: 0.55, broadleaves: 0.34, bushes: 0.8, rocks: 1.5 },
+    undergrowth: { grass: true, saplings: true, snags: 0 },
     afloat: { bergs: 0, floes: 0 },
     homes: false,
     boats: 0,
@@ -396,7 +469,9 @@ export const settings: Record<StageId, Setting> = {
   fjord: {
     start: 700,
     look: fjord,
+    picture: { glow: 0.24, glowFrom: 2.4, contrast: 0.16, colour: 1.06, corners: 0.18 },
     growth: { conifers: 0.95, broadleaves: 0, bushes: 0, rocks: 1 },
+    undergrowth: { grass: false, saplings: true, snags: 0.05 },
     afloat: { bergs: 110, floes: 1500 },
     homes: false,
     boats: 0,
@@ -405,7 +480,9 @@ export const settings: Record<StageId, Setting> = {
   lava: {
     start: 500,
     look: lava,
+    picture: { glow: 0.42, glowFrom: 1.1, contrast: 0.12, colour: 1.08, corners: 0.26 },
     growth: { conifers: 0.75, broadleaves: 0.7, bushes: 0, rocks: 1.6 },
+    undergrowth: { grass: false, saplings: false, snags: 0 },
     afloat: { bergs: 0, floes: 0 },
     homes: false,
     boats: 0,
