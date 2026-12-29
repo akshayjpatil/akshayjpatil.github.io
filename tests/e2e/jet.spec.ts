@@ -193,11 +193,16 @@ test('an early click is forgotten when loading takes too long', async ({ page })
 });
 
 test('an early click gets an answer when the game cannot load', async ({ page }) => {
-  await page.route(/\/_astro\/play\.[^/]+\.js$/, (route) => route.abort());
-  // Hold back the automatic load, so that the click comes first.
-  await page.addInitScript(() => Object.assign(window, { requestIdleCallback: () => 0 }));
+  // The click comes first, and then the load fails.
+  let fail = () => {};
+  const clicked = new Promise<void>((resolve) => (fail = resolve));
+  await page.route(/\/_astro\/play\.[^/]+\.js$/, async (route) => {
+    await clicked;
+    await route.abort();
+  });
   await page.goto('/');
   await start(page).click();
+  fail();
   const line = stage(page).getByText('The jet game could not load.');
   await expect(line).toBeVisible();
   await expect(line).toHaveAttribute('aria-live', 'polite');
