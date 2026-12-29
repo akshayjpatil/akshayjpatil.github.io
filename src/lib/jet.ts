@@ -66,6 +66,12 @@ export interface Bullet {
 
 export interface Game {
   time: number;
+  /** Which of the stages this is, from 0, and the seconds spent in it. */
+  stage: number;
+  stageTime: number;
+  /** 0 when not in the cloud between two stages, and else how far through it. */
+  crossing: number;
+  won: boolean;
   points: number;
   hulls: number;
   over: boolean;
@@ -110,6 +116,10 @@ export const scoreOf = (game: Game) => game.points + Math.floor(game.time * POIN
 export function newGame(): Game {
   return {
     time: 0,
+    stage: 0,
+    stageTime: 0,
+    crossing: 0,
+    won: false,
     points: 0,
     hulls: HULLS,
     over: false,
