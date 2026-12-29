@@ -356,6 +356,47 @@ const NARROW = '(max-width: 456px), (max-width: 972px) and (max-aspect-ratio: 91
     display: flex;
   }
 
+  /* During a game the stage takes the whole window, and the screen where the browser allows. */
+  :global(html.flyable) .stage[data-full] {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 10;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    overscroll-behavior: none;
+  }
+
+  :global(html:has([data-jet][data-full])) {
+    overflow: hidden;
+  }
+
+  [data-full] .layer {
+    max-width: none;
+  }
+
+  [data-full] .bar {
+    top: max(0.75rem, env(safe-area-inset-top));
+  }
+
+  /* Larger gauges and words for a larger picture. */
+  @media (min-width: 60rem) and (min-height: 36rem) {
+    [data-full] .bar,
+    [data-full] .title,
+    [data-full] .panel > * {
+      zoom: 1.35;
+    }
+  }
+
+  @media (min-width: 112rem) and (min-height: 60rem) {
+    [data-full] .bar,
+    [data-full] .title,
+    [data-full] .panel > * {
+      zoom: 1.75;
+    }
+  }
+
   .stage[data-state='gone'] {
     height: auto;
     padding: 1rem clamp(1.25rem, 5vw, 3rem);

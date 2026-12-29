@@ -238,6 +238,8 @@ test('keys are left to the page while no game is running', async ({ page }) => {
 });
 
 test('moving focus away pauses the game and gives the keys back', async ({ page }) => {
+  // The rest of the page is within reach only when the game has filled the window and not the screen.
+  await page.addInitScript(() => Object.assign(Element.prototype, { requestFullscreen: undefined }));
   await openPage(page);
   await start(page).click();
   await page.getByRole('link', { name: 'GitHub', exact: true }).focus();
@@ -249,12 +251,49 @@ test('moving focus away pauses the game and gives the keys back', async ({ page 
   await expect(canvas(page)).toBeFocused();
 });
 
-test('scrolling away pauses the game and stops drawing', async ({ page }) => {
+/** Whether the stage covers the window, and whether the browser has given it the screen. */
+const filled = (page: Page) =>
+  stage(page).evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    const { clientWidth, clientHeight } = document.documentElement;
+    return {
+      window: x === 0 && y === 0 && width === clientWidth && height === clientHeight,
+      screen: document.fullscreenElement === element,
+    };
+  });
+
+test('a game takes the whole screen, and quitting gives it back', async ({ page }) => {
+  const errors = await openPage(page);
+  const before = (await stage(page).boundingBox())!;
+  await start(page).click();
+  await expect.poll(() => filled(page)).toEqual({ window: true, screen: true });
+  await button(page, 'Quit').click();
+  await expect.poll(() => filled(page)).toEqual({ window: false, screen: false });
+  expect(await stage(page).boundingBox()).toEqual(before);
+  expect(await scrollTop(page)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('a browser that will not give up the screen still fills the window', async ({ page }) => {
+  // As on an iPhone.
+  await page.addInitScript(() => Object.assign(Element.prototype, { requestFullscreen: undefined }));
   await openPage(page);
   await start(page).click();
-  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => filled(page)).toEqual({ window: true, screen: false });
+  await page.keyboard.press('Escape');
+  await expect.poll(() => filled(page)).toEqual({ window: false, screen: false });
+});
+
+test('leaving full screen pauses the game and stops drawing', async ({ page }) => {
+  await openPage(page);
+  await start(page).click();
+  await expect.poll(async () => (await filled(page)).screen).toBe(true);
+  await page.evaluate(() => document.exitFullscreen());
   await expectState(page, 'paused');
+  await expect.poll(() => filled(page)).toEqual({ window: false, screen: false });
   await expectStill(page);
+  await button(page, 'Keep flying').click();
+  await expect.poll(() => filled(page)).toEqual({ window: true, screen: true });
 });
 
 test('the idle scene stops being drawn out of view', async ({ page }) => {
@@ -358,7 +397,8 @@ async function openPageWithFragileGpu(page: Page) {
 async function expectGone(page: Page) {
   await expect(stage(page).getByText('Reload the page to fly again.')).toBeVisible();
   await expect(stage(page).getByRole('button')).toHaveCount(0);
-  expect((await stage(page).boundingBox())!.height).toBeLessThan(100);
+  // The browser takes a moment to give the screen back.
+  await expect.poll(async () => (await stage(page).boundingBox())!.height).toBeLessThan(100);
 }
 
 test('a lost graphics device pauses the game and is replaced', async ({ page }) => {

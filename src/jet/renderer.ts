@@ -1,7 +1,7 @@
 import { ACESFilmicToneMapping, PCFShadowMap, WebGPURenderer } from 'three/webgpu';
 
 /** More pixels than this cost more than they show. */
-const MOST_PIXELS = 2_000_000;
+const MOST_PIXELS = 3_700_000;
 
 /** Pixels to draw for each one of the page's: as sharp as the screen, up to twice. */
 export const drawnRatio = (width: number, height: number, screenRatio: number) =>

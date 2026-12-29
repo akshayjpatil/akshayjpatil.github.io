@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { drawnRatio, isSoftware } from '../../src/jet/renderer';
 
-test('the picture is as sharp as the screen, up to twice and about 2 million pixels', () => {
+test('the picture is as sharp as the screen, up to twice and a full screen of 2560 by 1440', () => {
   expect(drawnRatio(390, 279, 1)).toBe(1);
   expect(drawnRatio(390, 279, 3)).toBe(2);
   for (const [width, height] of [
@@ -9,7 +9,7 @@ test('the picture is as sharp as the screen, up to twice and about 2 million pix
     [6000, 416],
   ]) {
     const ratio = drawnRatio(width, height, 2);
-    expect(width * height * ratio ** 2).toBeCloseTo(2_000_000, 0);
+    expect(width * height * ratio ** 2).toBeCloseTo(3_700_000, 0);
   }
 });
 
