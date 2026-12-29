@@ -129,8 +129,8 @@ function landMaterial({ patterns, look, sun }: Air) {
     rock.assign(mix(rock, look.rust, smoothstep(0.5, 0.68, large.r).mul(0.45)));
     rock.assign(mix(rock, look.band, smoothstep(0.56, 0.62, strata).mul(look.bands)));
     // The top of a bed catches the light, and the one below it lies in its shadow.
-    rock.mulAssign(strata.sub(above).mul(mix(1.1, 3.2, close)).add(1).clamp(0.5, 1.4));
-    rock.mulAssign(smoothstep(0.38, 0.28, joints.g).mul(upright).mul(0.5).oneMinus());
+    rock.mulAssign(strata.sub(above).mul(mix(1.1, 3.2, close)).mul(look.relief).add(1).clamp(0.5, 1.4));
+    rock.mulAssign(smoothstep(0.38, 0.28, joints.g).mul(upright).mul(look.relief).mul(0.5).oneMinus());
     const bare = smoothstep(0.3, 0.62, cover.y.add(medium.g.sub(0.5).mul(0.5)).add(strata.sub(0.5).mul(0.7)));
     result.assign(mix(result, rock, bare));
 
@@ -140,7 +140,7 @@ function landMaterial({ patterns, look, sun }: Air) {
 
     // The beach: pale stones, dark where the water has wet them.
     const stones = mix(look.stonesDark, look.stonesLight, small.g).toVar();
-    stones.mulAssign(mix(float(1), smoothstep(0.34, 0.62, small.z).mul(1.1).add(0.45), close));
+    stones.mulAssign(mix(float(1), smoothstep(0.34, 0.62, small.z).mul(1.1).add(0.45), close.mul(look.relief)));
     const wash = height.add(medium.g.sub(0.5).mul(0.9)).toVar();
     stones.assign(mix(look.wetSand, stones, smoothstep(0.3, 0.62, wash)));
     // Under water: a pale bed. At the highest reach of the waves: a line of weed and driftwood.

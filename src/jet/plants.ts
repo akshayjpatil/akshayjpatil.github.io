@@ -244,7 +244,7 @@ function plantMaterial(air: Air, low: Node<'vec3'>, high: Node<'vec3'>, options:
     const [scale, strength] = options.mottle;
     const place = vec2(positionGeometry.x.add(positionGeometry.z.mul(0.8)), positionGeometry.y);
     const spots = air.patterns.sample(place.mul(scale).add(kind.z.mul(7))).g;
-    material.colorNode = colour.mul(smoothstep(0.34, 0.66, spots).sub(0.5).mul(strength).add(1));
+    material.colorNode = colour.mul(smoothstep(0.34, 0.66, spots).sub(0.5).mul(air.look.mottle).mul(strength).add(1));
   }
   if (options.through) {
     // Leaves glow a little when the sun is behind them.

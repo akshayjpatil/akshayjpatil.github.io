@@ -47,6 +47,8 @@ export interface Look {
   /** Metres that the pattern of the rock's beds covers, along and up, and how steeply they tilt. */
   beds: readonly [along: number, up: number];
   tilt: number;
+  /** How far its beds and cracks stand out, and the stones of the beach. */
+  relief: number;
   /** Some beds are of another colour, by this much. */
   bands: number;
   band: Rgb;
@@ -91,6 +93,8 @@ export interface Look {
   sway: number;
   /** How much their outlines vary. */
   bend: number;
+  /** How spotted their leaves are. */
+  mottle: number;
 
   /** Colours of the land seen from far above, which the water mirrors. */
   meadowAbove: Rgb;
@@ -175,6 +179,7 @@ const lake: Look = {
   rust: [0.3, 0.215, 0.15],
   beds: [1024, 150],
   tilt: 0.125,
+  relief: 1,
   bands: 0,
   band: NONE,
   snow: [0.78, 0.82, 0.88],
@@ -209,6 +214,7 @@ const lake: Look = {
   grassStraw: [0.27, 0.215, 0.085],
   sway: 1,
   bend: 1,
+  mottle: 1,
 
   meadowAbove: [0.16, 0.17, 0.06],
   forestAbove: [0.03, 0.055, 0.028],
@@ -223,7 +229,7 @@ const lake: Look = {
 const canyon: Look = {
   ...lake,
   sun: towards(29, 66),
-  sunlight: [4.1, 2.75, 1.55],
+  sunlight: [3.8, 2.6, 1.5],
   skylight: [0.5, 0.46, 0.5],
   bounce: [0.42, 0.2, 0.1],
 
@@ -254,8 +260,9 @@ const canyon: Look = {
   rust: [0.46, 0.13, 0.05],
   beds: [4096, 150],
   tilt: 0.015,
-  bands: 0.75,
-  band: [0.6, 0.31, 0.17],
+  relief: 0.5,
+  bands: 0.62,
+  band: [0.54, 0.27, 0.145],
   stonesDark: [0.27, 0.14, 0.075],
   stonesLight: [0.5, 0.31, 0.18],
   wetSand: [0.17, 0.09, 0.05],
@@ -285,6 +292,7 @@ const canyon: Look = {
   stoneHigh: [0.52, 0.24, 0.12],
   sway: 0,
   bend: 0.12,
+  mottle: 0.5,
 
   meadowAbove: [0.42, 0.2, 0.09],
   forestAbove: [0.13, 0.105, 0.045],
@@ -324,17 +332,18 @@ const fjord: Look = {
   flowersPale: [0.86, 0.9, 0.95],
   flowersBright: [0.86, 0.9, 0.95],
   pine: [0.2, 0.25, 0.28],
-  rockDark: [0.075, 0.084, 0.1],
-  rockLight: [0.27, 0.29, 0.325],
+  rockDark: [0.1, 0.112, 0.133],
+  rockLight: [0.215, 0.235, 0.27],
   rust: [0.13, 0.15, 0.18],
-  beds: [1300, 100],
-  tilt: 0.03,
+  beds: [1300, 170],
+  tilt: 0.06,
+  relief: 0.6,
   // Snow that clings to the cliffs.
-  bands: 0.42,
+  bands: 0.2,
   band: [0.7, 0.77, 0.86],
   snow: [0.8, 0.86, 0.94],
   // The glaciers, whose ice is blue where it is old.
-  stonesDark: [0.2, 0.42, 0.56],
+  stonesDark: [0.46, 0.67, 0.79],
   stonesLight: [0.62, 0.8, 0.9],
   wetSand: [0.12, 0.2, 0.26],
   bed: [0.13, 0.22, 0.25],
@@ -361,6 +370,7 @@ const fjord: Look = {
   wood: [0.76, 0.82, 0.9],
   deadWood: [0.2, 0.2, 0.21],
   sway: 0,
+  mottle: 0.12,
 
   meadowAbove: [0.6, 0.66, 0.72],
   forestAbove: [0.24, 0.29, 0.31],
@@ -458,7 +468,7 @@ export const settings: Record<StageId, Setting> = {
   canyon: {
     start: 300,
     look: canyon,
-    picture: { glow: 0.2, glowFrom: 2.8, contrast: 0.16, colour: 1.08, corners: 0.18 },
+    picture: { glow: 0.2, glowFrom: 2.8, contrast: 0.08, colour: 1.02, corners: 0.18 },
     growth: { conifers: 0.55, broadleaves: 0.34, bushes: 0.8, rocks: 1.5 },
     undergrowth: { grass: true, saplings: true, snags: 0 },
     afloat: { bergs: 0, floes: 0 },
@@ -469,7 +479,7 @@ export const settings: Record<StageId, Setting> = {
   fjord: {
     start: 700,
     look: fjord,
-    picture: { glow: 0.24, glowFrom: 2.4, contrast: 0.16, colour: 1.06, corners: 0.18 },
+    picture: { glow: 0.24, glowFrom: 2.4, contrast: 0.08, colour: 1.08, corners: 0.18 },
     growth: { conifers: 0.95, broadleaves: 0, bushes: 0, rocks: 1 },
     undergrowth: { grass: false, saplings: true, snags: 0.05 },
     afloat: { bergs: 110, floes: 1500 },
@@ -480,7 +490,7 @@ export const settings: Record<StageId, Setting> = {
   lava: {
     start: 500,
     look: lava,
-    picture: { glow: 0.42, glowFrom: 1.1, contrast: 0.12, colour: 1.08, corners: 0.26 },
+    picture: { glow: 0.17, glowFrom: 2.2, contrast: 0, colour: 1.05, corners: 0.2 },
     growth: { conifers: 0.75, broadleaves: 0.7, bushes: 0, rocks: 1.6 },
     undergrowth: { grass: false, saplings: false, snags: 0 },
     afloat: { bergs: 0, floes: 0 },
