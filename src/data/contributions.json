@@ -1,0 +1,23 @@
+[
+  {
+    "repo": "storybookjs/react-inspector",
+    "number": 212,
+    "title": "feat(dom-inspector): display shadow root content under host element",
+    "createdAt": "2026-12-13T17:27:24Z",
+    "mergedAt": null
+  },
+  {
+    "repo": "JuliusBrussee/caveman",
+    "number": 1641,
+    "title": "Detect Antigravity CLI (agy) during install",
+    "createdAt": "2026-12-02T00:15:11Z",
+    "mergedAt": null
+  },
+  {
+    "repo": "JuliusBrussee/caveman",
+    "number": 35,
+    "title": "Bundle caveman-compress as /caveman:compress skill",
+    "createdAt": "2026-04-07T20:56:40Z",
+    "mergedAt": "2026-04-08T09:36:26Z"
+  }
+]
