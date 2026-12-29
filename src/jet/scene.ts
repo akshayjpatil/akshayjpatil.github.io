@@ -385,7 +385,9 @@ export class World {
     camera.aspect = width / height;
     // A wide stage sees far to both sides, and a narrow one still sees both sides of the lake.
     const across = Math.tan((62 * Math.PI) / 360) / camera.aspect;
-    camera.fov = clamp((Math.atan(across) * 360) / Math.PI, 37, 60);
+    // A phone held upright fills the screen, and needs a taller view to see to the sides.
+    const most = camera.aspect < 0.8 ? 78 : 60;
+    camera.fov = clamp((Math.atan(across) * 360) / Math.PI, 37, most);
     this.narrow = camera.aspect < 1.9;
     camera.updateProjectionMatrix();
   }

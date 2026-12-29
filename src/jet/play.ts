@@ -20,6 +20,8 @@ const STEER: Record<string, readonly [x: number, y: number]> = {
 };
 /** Metres that the jet moves while a finger crosses the height of the stage. */
 const DRAG_REACH = 62;
+/** A taller stage than this asks no more of the finger. */
+const DRAG_HEIGHT = 512;
 /** Leaves the explosion to be seen before the score covers it. */
 const CRASH_SECONDS = 1.1;
 /** How long a stage's name stays up. */
@@ -255,7 +257,33 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     drag = null;
   }
 
-  function start(scroll = true, from = 0) {
+  /** Where the page was scrolled to when the game took over the screen. */
+  let pageAt = 0;
+
+  /**
+   * Gives the game the whole screen. Where a browser cannot, as on an iPhone, or
+   * will not, the stage still fills the window.
+   */
+  function enterFull() {
+    if (!stage.hasAttribute('data-full')) pageAt = scrollY;
+    stage.toggleAttribute('data-full', true);
+    if (document.fullscreenElement || !stage.requestFullscreen) return;
+    stage
+      .requestFullscreen({ navigationUI: 'hide' })
+      // The game may have been quit while the browser was about it.
+      .then(() => (stage.hasAttribute('data-full') ? undefined : document.exitFullscreen()))
+      .catch(() => {});
+  }
+
+  /** Puts the stage back in the page. */
+  function leaveFull(scrollBack = true) {
+    if (!stage.hasAttribute('data-full')) return;
+    stage.removeAttribute('data-full');
+    if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
+    if (scrollBack) scrollTo({ top: pageAt, behavior: 'instant' });
+  }
+
+  function start(from = 0) {
     if (closed) return;
     letGo();
     game = newGame(from);
@@ -263,9 +291,9 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     world.rest();
     lands.restart();
     visit(from);
+    enterFull();
     canvas.focus({ preventScroll: true });
     setState('playing');
-    if (scroll) stage.scrollIntoView({ block: 'nearest' });
     showHud();
     run();
   }
@@ -300,9 +328,9 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
   function resume() {
     if (closed || state !== 'paused') return;
     letGo();
+    enterFull();
     canvas.focus({ preventScroll: true });
     setState('playing');
-    stage.scrollIntoView({ block: 'nearest' });
     news.textContent = '';
     run();
   }
@@ -316,6 +344,7 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
     world.rest();
     world.show(0);
     setState('idle');
+    leaveFull();
     news.textContent = '';
     if (hadFocus) startButton.focus({ preventScroll: true });
     // Without motion there is no flight back, so jump to the idle pose.
@@ -331,7 +360,7 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
   });
   startButton.addEventListener('click', () => start());
   // Back to the stage where the jet went down, or to the first after a win.
-  againButton.addEventListener('click', () => start(true, game && !game.won ? game.stage : 0));
+  againButton.addEventListener('click', () => start(game && !game.won ? game.stage : 0));
   resumeButton.addEventListener('click', resume);
   for (const button of [quitButton, ...stage.querySelectorAll('[data-jet-leave]')]) {
     button.addEventListener('click', quit);
@@ -355,7 +384,19 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
   window.addEventListener('keyup', ({ code }) => held.delete(code));
 
   stage.addEventListener('focusout', ({ relatedTarget }) => {
-    if (!stage.contains(relatedTarget as Node | null)) pause();
+    if (stage.contains(relatedTarget as Node | null)) return;
+    pause();
+    // Focus that has gone on to the rest of the page must not be left behind the game.
+    if (relatedTarget instanceof Element) {
+      leaveFull(false);
+      relatedTarget.scrollIntoView({ block: 'nearest' });
+    }
+  });
+  // Escape, or a swipe, can take the screen back without asking the game.
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) return;
+    pause();
+    leaveFull();
   });
 
   canvas.addEventListener('pointerdown', (event) => {
@@ -367,7 +408,7 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
   });
   canvas.addEventListener('pointermove', (event) => {
     if (drag?.pointer !== event.pointerId) return;
-    const metres = DRAG_REACH / canvas.clientHeight;
+    const metres = DRAG_REACH / Math.min(canvas.clientHeight, DRAG_HEIGHT);
     drag.to = {
       x: drag.from.x + (event.clientX - drag.touched.x) * metres,
       y: drag.from.y - (event.clientY - drag.touched.y) * metres,
@@ -433,6 +474,7 @@ export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLos
         run();
       } catch {
         closed = true;
+        leaveFull();
         cancelAnimationFrame(frame);
         onLost();
       }

@@ -48,7 +48,7 @@ async function load() {
     );
     startButton.removeEventListener('click', startEarly);
     startButton.textContent = 'Start flying';
-    if (stillWaiting()) start(false);
+    if (stillWaiting()) start();
   } catch {
     takeAway(
       pressedAt === null ? '' : 'The jet game could not load. Reload the page to try again.',
