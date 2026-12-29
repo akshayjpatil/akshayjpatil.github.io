@@ -3,17 +3,21 @@ import { HULLS } from '../lib/jet';
 ---
 
 <script is:inline>
-  // Before the first paint, so that the page does not jump. Without WebGPU or
-  // JavaScript the stage never takes up any room.
-  if (navigator.gpu) document.documentElement.classList.add('webgpu');
+  // Before the first paint, so that the page does not jump. Without WebGPU,
+  // WebGL 2 or JavaScript the stage never takes up any room.
+  if (navigator.gpu || window.WebGL2RenderingContext) {
+    document.documentElement.classList.add('flyable');
+  }
 </script>
 
 <section class="stage" aria-label="Fighter jet game" data-jet data-state="idle">
-  <canvas
+  <div
+    class="view"
     tabindex="-1"
     role="application"
-    aria-label="Flying. Up and down arrows steer, Escape quits."
-    data-jet-canvas></canvas>
+    aria-label="Flying. The arrow keys steer, Escape quits."
+    data-jet-canvas>
+  </div>
 
   <div class="layer bar">
     <p class="score"><span class="visually-hidden">Score</span> <span data-jet-score>0</span></p>
@@ -67,22 +71,17 @@ import { HULLS } from '../lib/jet';
   .stage {
     display: none;
     position: relative;
-    height: clamp(14rem, 42svh, 26rem);
+    height: clamp(15rem, 48svh, 32rem);
     overflow: hidden;
-    /* Close to the drawn sky, which fades in over it. */
-    background: linear-gradient(
-      color-mix(in srgb, var(--paper), var(--teal) 30%),
-      var(--paper) 85%
-    );
+    /* Close to the drawn sky and lake, which fade in over it. */
+    background: linear-gradient(#7fa9d4, #c9d8e4 52%, #5f7f86 60%, #24464d);
   }
 
-  :global(html.webgpu) .stage {
+  :global(html.flyable) .stage {
     display: block;
   }
 
-  canvas {
-    display: block;
-    width: 100%;
+  .view {
     height: 100%;
     opacity: 0;
     user-select: none;
@@ -91,23 +90,29 @@ import { HULLS } from '../lib/jet';
     -webkit-tap-highlight-color: transparent;
   }
 
+  .view :global(canvas) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
   /* The gauges show that the game has the keys. Without focus it pauses. */
-  canvas:focus-visible {
+  .view:focus-visible {
     outline: none;
   }
 
-  [data-ready] canvas {
+  [data-ready] .view {
     opacity: 1;
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    canvas {
+    .view {
       transition: opacity 500ms ease-out;
     }
   }
 
   /* Only a flight in progress may keep a drag from scrolling the page. */
-  [data-state='playing'] canvas {
+  [data-state='playing'] .view {
     touch-action: none;
   }
 
@@ -173,6 +178,15 @@ import { HULLS } from '../lib/jet';
     opacity: 0.2;
   }
 
+  /* The world behind these is bright in some places and dark in others. */
+  .score,
+  .gauges,
+  .ground p {
+    padding: 0.25rem 0.625rem;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--paper) 82%, transparent);
+  }
+
   .quiet {
     background: color-mix(in srgb, var(--paper) 82%, transparent);
     color: var(--ink);
@@ -235,12 +249,12 @@ import { HULLS } from '../lib/jet';
     background: none;
   }
 
-  [data-state='gone'] canvas {
+  [data-state='gone'] .view {
     display: none;
   }
 
   @media print {
-    :global(html.webgpu) .stage {
+    :global(html.flyable) .stage {
       display: none;
     }
   }

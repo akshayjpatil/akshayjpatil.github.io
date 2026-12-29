@@ -5,9 +5,6 @@
   --ink: #0e2a47;
   --muted: #48607a;
   --teal: #0f766e;
-  /* Only the jet game uses these two. */
-  --amber: #8a4b08;
-  --plum: #7a2e6e;
 
   --font-text: 'Schibsted Grotesk Variable', system-ui, sans-serif;
   --font-score: 'Martian Mono Variable', ui-monospace, monospace;
@@ -24,8 +21,6 @@
     --ink: #e7f0f3;
     --muted: #a9becb;
     --teal: #5fd0c3;
-    --amber: #f2b86b;
-    --plum: #e8a6db;
   }
 }
 

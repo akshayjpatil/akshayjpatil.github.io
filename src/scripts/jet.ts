@@ -16,7 +16,7 @@ let pressedAt: number | null = null;
  * instead, in the live region, so that it is read out as well as shown.
  */
 function takeAway(message = '') {
-  if (!message) return root.classList.remove('webgpu');
+  if (!message) return root.classList.remove('flyable');
   stage.dataset.state = 'gone';
   news.classList.remove('visually-hidden');
   news.textContent = message;
@@ -60,11 +60,16 @@ function startEarly() {
   void openOnce();
 }
 
+/** Some browsers have WebGPU or WebGL 2, but no graphics card that it can use. */
+async function canDraw() {
+  if (await navigator.gpu?.requestAdapter().catch(() => null)) return true;
+  const context = document.createElement('canvas').getContext('webgl2');
+  context?.getExtension('WEBGL_lose_context')?.loseContext();
+  return !!context;
+}
+
 async function prepare() {
-  if (!navigator.gpu) return;
-  // Some browsers have WebGPU but no graphics card that it can use.
-  const adapter = await navigator.gpu.requestAdapter().catch(() => null);
-  if (!adapter) return takeAway();
+  if (!(await canDraw())) return takeAway();
   startButton.addEventListener('click', startEarly);
   const whenQuiet = () =>
     'requestIdleCallback' in window
