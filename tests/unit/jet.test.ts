@@ -6,6 +6,7 @@ import {
   FLOOR,
   HULLS,
   newGame,
+  paceOf,
   pickKind,
   REACH,
   scoreOf,
@@ -15,7 +16,9 @@ import {
   type Enemy,
   type EnemyKind,
   type Game,
+  type GameEvent,
 } from '../../src/lib/jet';
+import { CROSSING_SECONDS, STAGE_SECONDS, stages } from '../../src/lib/stages';
 
 const still = { steerX: 0, steerY: 0 };
 const middling = () => 0.5;
@@ -247,4 +250,186 @@ test('the score counts time in the air as well as kills', () => {
   const game = quietGame({ points: 250 });
   advance(game, still, 2.05, middling);
   expect(scoreOf(game)).toBe(270);
+});
+
+const LAST = stages.length - 1;
+const HALF_CROSSING = CROSSING_SECONDS / 2;
+
+/** A quiet game whose stage is over, so that the jet is about to go into cloud. */
+const atStageEnd = (changes: Partial<Game> = {}) =>
+  quietGame({ stageTime: STAGE_SECONDS, nextTracer: 0, nextSpawn: 0, ...changes });
+
+describe('stages', () => {
+  test('a flight starts at the first stage, or at the one asked for', () => {
+    expect(newGame()).toMatchObject({ stage: 0, stageTime: 0, crossing: 0, won: false });
+    expect(newGame(2)).toMatchObject({ stage: 2, stageTime: 0, crossing: 0, time: 0, hulls: HULLS });
+  });
+
+  test('a stage lasts a minute, and then the jet goes into cloud', () => {
+    const game = quietGame();
+    advance(game, still, STAGE_SECONDS - 0.5, middling);
+    expect(game.stageTime).toBeCloseTo(STAGE_SECONDS - 0.5);
+    expect(game.crossing).toBe(0);
+    advance(game, still, 1.5, middling);
+    expect(game.stageTime).toBe(STAGE_SECONDS);
+    expect(game.crossing).toBeCloseTo(1 / CROSSING_SECONDS, 1);
+  });
+
+  test('the guns stop and nothing new appears or shoots in cloud', () => {
+    const gunner = enemy('gunner', 500, { x: 20, nextShot: 0 });
+    const game = atStageEnd({ enemies: [gunner] });
+    expect(advance(game, still, 1, middling)).toEqual([]);
+    expect(game.enemies).toHaveLength(1);
+    expect(game.tracers).toEqual([]);
+    expect(game.shots).toEqual([]);
+  });
+
+  test('the jet cannot be hurt in cloud', () => {
+    const game = atStageEnd({ crossing: 0.1 });
+    game.enemies = [enemy('cruiser', 5, { x: game.player.x, y: game.player.y })];
+    game.shots = [bullet({ z: 3 })];
+    expect(advance(game, still, 1 / 60, middling)).toEqual([]);
+    expect(game.hulls).toBe(HULLS);
+  });
+
+  test('what is still about stays until half way, where the cloud is thickest', () => {
+    const game = atStageEnd({
+      enemies: [enemy('cruiser', 590)],
+      shots: [bullet({ x: 20, z: 500 })],
+      tracers: [bullet({ x: 20, z: 1, vz: 1 })],
+    });
+    advance(game, still, HALF_CROSSING - 0.1, middling);
+    expect(game.enemies).toHaveLength(1);
+    expect(game.shots).toHaveLength(1);
+    advance(game, still, 0.2, middling);
+    expect([game.enemies, game.shots, game.tracers]).toEqual([[], [], []]);
+  });
+
+  test('half way through the cloud the next stage begins and a hull comes back', () => {
+    const game = atStageEnd({ hulls: 1 });
+    expect(advance(game, still, HALF_CROSSING - 0.1, middling)).toEqual([]);
+    expect(game.stage).toBe(0);
+    const events = advance(game, still, 0.2, middling);
+    expect(events).toMatchObject([{ type: 'stage', stage: 1 }]);
+    expect(game).toMatchObject({ stage: 1, stageTime: 0, hulls: 2 });
+    expect(game.crossing).toBeGreaterThanOrEqual(0.5);
+  });
+
+  test('a whole jet gets no extra hull', () => {
+    const game = atStageEnd();
+    advance(game, still, CROSSING_SECONDS, middling);
+    expect(game.hulls).toBe(HULLS);
+  });
+
+  test('the new stage starts once the jet is out of the cloud', () => {
+    const game = atStageEnd({ nextSpawn: Infinity });
+    advance(game, still, CROSSING_SECONDS - 0.1, middling);
+    expect(game.stageTime).toBe(0);
+    expect(game.tracers).toEqual([]);
+    advance(game, still, 1.1, middling);
+    expect(game.crossing).toBe(0);
+    expect(game.stageTime).toBeCloseTo(1, 1);
+  });
+
+  test('enemies and guns come back after the cloud', () => {
+    const game = atStageEnd();
+    advance(game, still, CROSSING_SECONDS, middling);
+    const events = advance(game, still, 2, () => 0.9);
+    expect(types(events)).toContain('tracer');
+    expect(game.enemies.length).toBeGreaterThan(0);
+  });
+
+  test('the cloud holds just under half way while the next land is not ready', () => {
+    const game = atStageEnd();
+    expect(advance(game, { ...still, wait: true }, 20, middling)).toEqual([]);
+    expect(game.stage).toBe(0);
+    expect(game.crossing).toBeLessThan(0.5);
+    expect(game.crossing).toBeGreaterThan(0.49);
+    expect(types(advance(game, still, 0.1, middling))).toEqual(['stage']);
+  });
+
+  test('waiting does not stop a jet that is already on its way out', () => {
+    const game = atStageEnd();
+    advance(game, still, HALF_CROSSING + 0.1, middling);
+    advance(game, { ...still, wait: true }, HALF_CROSSING, middling);
+    expect(game.crossing).toBe(0);
+  });
+
+  test('flying out of the last stage wins, and then nothing moves', () => {
+    const game = atStageEnd({ stage: LAST, enemies: [enemy('cruiser', 590)] });
+    // There is no next land to wait for.
+    const controls = { ...still, wait: true };
+    expect(advance(game, controls, CROSSING_SECONDS - 0.1, middling)).toEqual([]);
+    expect(game.enemies).toEqual([]);
+    expect(types(advance(game, controls, 0.2, middling))).toEqual(['won']);
+    expect(game).toMatchObject({ stage: LAST, won: true, over: true, crossing: 0 });
+    const after = structuredClone(game);
+    expect(advance(game, controls, 1, middling)).toEqual([]);
+    expect(game).toEqual(after);
+  });
+
+  test('the last stage is flown in full once it is reached', () => {
+    const game = atStageEnd({ stage: LAST - 1, nextSpawn: Infinity });
+    expect(types(advance(game, still, CROSSING_SECONDS, middling))).toEqual(['stage']);
+    expect(game).toMatchObject({ stage: LAST, crossing: 0, won: false, over: false });
+  });
+
+  test('a jet that is shot down has not won', () => {
+    const game = quietGame({ stage: LAST, hulls: 1, shots: [bullet({ z: 3 })] });
+    advance(game, still, 1 / 60, middling);
+    expect(game).toMatchObject({ over: true, won: false });
+  });
+
+  test('flying time goes on counting in cloud', () => {
+    const game = atStageEnd({ time: STAGE_SECONDS });
+    advance(game, still, CROSSING_SECONDS, middling);
+    expect(game.time).toBeCloseTo(STAGE_SECONDS + CROSSING_SECONDS);
+  });
+
+  test('a whole flight comes out the same whatever the frame length', () => {
+    const fly = (frame: number) => {
+      const game = quietGame();
+      const events: GameEvent[] = [];
+      const seconds = stages.length * (STAGE_SECONDS + CROSSING_SECONDS) + 1;
+      for (let flown = 0; flown < seconds - 1e-6; flown += frame) {
+        events.push(...advance(game, still, frame, middling));
+      }
+      const turns = types(events).filter((type) => type === 'stage' || type === 'won');
+      return { events: turns, time: Math.round(game.time), stage: game.stage };
+    };
+    const expected = {
+      events: ['stage', 'stage', 'stage', 'won'],
+      time: stages.length * (STAGE_SECONDS + CROSSING_SECONDS),
+      stage: LAST,
+    };
+    for (const frame of [1 / 144, 1 / 60, 1 / 25, 0.1]) expect(fly(frame)).toEqual(expected);
+  });
+});
+
+describe('pace', () => {
+  const pace = (stage: number, stageTime: number) => paceOf({ ...newGame(stage), stageTime });
+
+  test('each stage starts a little easier than the last one ended, and harder than it began', () => {
+    expect(pace(0, 0)).toBe(0);
+    for (let stage = 1; stage <= LAST; stage++) {
+      expect(pace(stage, 0)).toBeLessThan(pace(stage - 1, STAGE_SECONDS));
+      expect(pace(stage, 0)).toBeGreaterThan(pace(stage - 1, 0));
+    }
+    expect(pace(1, 30)).toBe(41);
+  });
+
+  test('enemies, their guns and their speed follow the stage, not the time flown', () => {
+    const [first, third] = [quietGame({ nextSpawn: 0.01 }), quietGame({ nextSpawn: 0.01, stage: 2 })];
+    advance(first, still, 0.02, () => 0.2);
+    advance(third, still, 0.02, () => 0.2);
+    expect(first.enemies[0].kind).toBe('cruiser');
+    expect(third.enemies[0].kind).toBe('gunner');
+
+    const closing = (stage: number) => {
+      const game = quietGame({ stage, time: 500, enemies: [enemy('cruiser', 500)] });
+      advance(game, still, 1, middling);
+      return 500 - game.enemies[0].z;
+    };
+    expect(closing(0)).toBeLessThan(closing(2));
+  });
 });

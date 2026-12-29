@@ -2,7 +2,8 @@
  * Asks workers for the numbers that the world is built from. This is kept apart
  * from three.js, so that they can start while that is still on its way.
  */
-import type { Job, Stage, survey } from './jobs';
+import type { StageId } from '../lib/stages';
+import type { Job, survey } from './jobs';
 import type { Land, Planting } from './land';
 import type { Patterns } from './patterns';
 
@@ -29,12 +30,12 @@ export interface Surveyed {
 }
 
 /** The land of a stage, and what grows and stands on it. */
-export async function surveyLand(stage: Stage = 'lake'): Promise<Surveyed> {
+export async function surveyLand(stage: StageId = 'lake'): Promise<Surveyed> {
   const [{ readable }, result] = await Promise.all([
     import('./land'),
     run({ type: 'land', stage }) as ReturnType<typeof survey>,
   ]);
-  return { land: readable(result.numbers), planting: result.planting };
+  return { land: readable(result.numbers, stage), planting: result.planting };
 }
 
 export const surveyPatterns = () => run({ type: 'patterns' }) as Promise<Patterns>;

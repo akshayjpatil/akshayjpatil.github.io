@@ -35,12 +35,13 @@ import {
 import type { Node } from 'three/webgpu';
 import type { Air } from './air';
 import { LENGTH, shadeBy } from './ground';
-import { LOOP, middle, SUNLIGHT, type Land, type Placed, type Planting } from './land';
+import { LOOP, middle, type Land, type Placed, type Planting } from './land';
 import { mix as blend, noise, randomFrom } from './noise';
 import { plainMaterial, setPlain } from './plain';
+import type { Setting } from './settings';
 
 /** Collects triangles with a shade for each corner. */
-class Shape {
+export class Shape {
   points: number[] = [];
   normals: number[] = [];
   /** How light each corner is: dark near the trunk, light at the tips. The second number is 1 for wood. */
@@ -197,12 +198,6 @@ function boulder() {
 /** Things that only the sun's shadow camera draws. */
 export const SHADOW_LAYER = 1;
 
-type Rgb = readonly [number, number, number];
-
-const GRASS_GREEN: Rgb = [0.075, 0.12, 0.03];
-const GRASS_STRAW: Rgb = [0.27, 0.215, 0.085];
-const DEAD_WOOD: Rgb = [0.26, 0.235, 0.205];
-
 interface PlantOptions {
   sways?: boolean;
   through?: number;
@@ -212,7 +207,7 @@ interface PlantOptions {
   mottle?: readonly [number, number];
 }
 
-function plantMaterial(air: Air, low: Rgb, high: Rgb, options: PlantOptions = {}) {
+function plantMaterial(air: Air, low: Node<'vec3'>, high: Node<'vec3'>, options: PlantOptions = {}) {
   const material = new MeshLambertNodeMaterial(options.sways ? { side: DoubleSide } : {});
   // Where it stands and its size, then its turn, its luck, and how much sun gets there.
   const spot = attribute<'vec4'>('spot', 'vec4');
@@ -227,21 +222,21 @@ function plantMaterial(air: Air, low: Rgb, high: Rgb, options: PlantOptions = {}
     if (options.bends) {
       // Each is fuller at a different height, and its top leans to its own side.
       const { y } = positionGeometry;
-      own.xz.mulAssign(sin(y.mul(11).add(kind.z.mul(50))).mul(0.16).add(1));
-      own.x.addAssign(pow(y, 3).mul(kind.z.mul(97).fract().sub(0.4)).mul(options.bends));
+      own.xz.mulAssign(sin(y.mul(11).add(kind.z.mul(50))).mul(air.look.bend).mul(0.16).add(1));
+      own.x.addAssign(pow(y, 3).mul(kind.z.mul(97).fract().sub(0.4)).mul(options.bends).mul(air.look.bend));
     }
     const point = turned(own).mul(spot.w).toVar();
     if (options.sways) {
       const push = sin(air.clock.mul(1.3).add(spot.x.mul(0.05)).add(kind.z.mul(6)));
-      point.x.addAssign(push.mul(pow(positionGeometry.y, 2)).mul(0.22));
+      point.x.addAssign(push.mul(pow(positionGeometry.y, 2)).mul(0.22).mul(air.look.sway));
     }
     return point.add(spot.xyz);
   })();
   const normal = turned(normalGeometry);
   material.normalNode = transformNormalToView(normalize(normal));
   material.colorNode = Fn(() => {
-    const leaf = mix(vec3(...low), vec3(...high), kind.z).mul(tone.x);
-    return mix(leaf, vec3(0.1, 0.075, 0.055), tone.y);
+    const leaf = mix(low, high, kind.z).mul(tone.x);
+    return mix(leaf, air.look.wood, tone.y);
   })();
   const colour = material.colorNode as Node<'vec3'>;
   if (options.mottle) {
@@ -249,14 +244,14 @@ function plantMaterial(air: Air, low: Rgb, high: Rgb, options: PlantOptions = {}
     const [scale, strength] = options.mottle;
     const place = vec2(positionGeometry.x.add(positionGeometry.z.mul(0.8)), positionGeometry.y);
     const spots = air.patterns.sample(place.mul(scale).add(kind.z.mul(7))).g;
-    material.colorNode = colour.mul(smoothstep(0.34, 0.66, spots).sub(0.5).mul(strength).add(1));
+    material.colorNode = colour.mul(smoothstep(0.34, 0.66, spots).sub(0.5).mul(air.look.mottle).mul(strength).add(1));
   }
   if (options.through) {
     // Leaves glow a little when the sun is behind them.
     const into = max(dot(normalize(positionWorld.sub(cameraPosition)), air.sun), 0);
-    const leaf = mix(vec3(...low), vec3(...high), kind.z).mul(tone.x);
+    const leaf = mix(low, high, kind.z).mul(tone.x);
     material.emissiveNode = leaf
-      .mul(vec3(2.6, 2.4, 0.9))
+      .mul(air.look.leafGlow)
       .mul(pow(into, 3))
       .mul(kind.w)
       .mul(float(1).sub(tone.y))
@@ -334,7 +329,7 @@ function grass(land: Land, index: number) {
 }
 
 /** Young trees between the grown ones, to fill the floor of the woods that is flown past closely. */
-function saplings(land: Land, conifers: Placed[]) {
+function saplings(land: Land, conifers: Placed[], growth: number) {
   const random = randomFrom(conifers.length);
   return [...conifers, ...conifers].flatMap((tree): Placed[] => {
     if (tree.height > 45) return [];
@@ -342,7 +337,7 @@ function saplings(land: Land, conifers: Placed[]) {
     const height = land.groundAt(x, along);
     const beyond = Math.floor(along / LENGTH) !== Math.floor(tree.along / LENGTH);
     if (height < 3 || beyond) return [];
-    return [{ ...tree, x, along, height, size: 2 + random() * 4.5, luck: random() }];
+    return [{ ...tree, x, along, height, size: (2 + random() * 4.5) * growth, luck: random() }];
   });
 }
 
@@ -555,7 +550,7 @@ const rowingBoat = onceEach((work, kind) => {
 });
 
 /** Cabins by the water and small sailing boats, so that the size of everything else can be told. */
-function people(land: Land, index: number) {
+function people(land: Land, index: number, { homes: settled, boats }: Setting) {
   const random = randomFrom(index + 77);
   const work = new Paintwork();
 
@@ -658,7 +653,7 @@ function people(land: Land, index: number) {
 
   const start = index * LENGTH;
   const homes: { x: number; along: number }[] = [];
-  if (index % 2 === 0) {
+  if (settled && index % 2 === 0) {
     const side = index % 4 ? -1 : 1;
     const heart = start + 200 + random() * 160;
     for (let i = 0; i < 6; i++) {
@@ -683,7 +678,7 @@ function people(land: Land, index: number) {
       }
     }
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < boats; i++) {
     const along = start + random() * LENGTH;
     const across = (random() < 0.5 ? -1 : 1) * (38 + random() * 34);
     const x = middle(along) + across;
@@ -704,35 +699,48 @@ function paintedMaterial(air: Air) {
   material.colorNode = paint.mul(smoothstep(0.7, 1, line).mul(clear).mul(weave.y).oneMinus());
   // The sun shines through a sail from behind.
   const into = max(dot(normalize(positionWorld.sub(cameraPosition)), air.sun), 0);
-  material.emissiveNode = paint.mul(vec3(...SUNLIGHT)).mul(weave.z.mul(weave.w)).mul(into.mul(0.2).add(0.06));
+  material.emissiveNode = paint.mul(air.look.sunlight).mul(weave.z.mul(weave.w)).mul(into.mul(0.2).add(0.06));
   shadeBy(material, weave.w);
   setPlain(material, plainMaterial(air, paint, { side: DoubleSide, sunlit: weave.w }));
   return material;
 }
 
-export function createPlants(land: Land, planting: Planting, air: Air) {
-  const spruce = plantMaterial(air, [0.026, 0.05, 0.026], [0.062, 0.095, 0.036], {
-    sways: true,
-    through: 0.5,
-    bends: 0.14,
-    mottle: [2.4, 1.1],
-  });
-  const leafy = plantMaterial(air, [0.038, 0.066, 0.018], [0.115, 0.105, 0.028], {
-    sways: true,
-    through: 1,
-    mottle: [0.9, 1.3],
-  });
-  const stone = plantMaterial(air, [0.13, 0.125, 0.12], [0.31, 0.28, 0.25], { mottle: [0.16, 0.9] });
-  const dead = plantMaterial(air, DEAD_WOOD, DEAD_WOOD, { sways: true, bends: 0.2 });
-  const grassy = plantMaterial(air, GRASS_GREEN, GRASS_STRAW, { sways: true, through: 0.12 });
-  const painted = paintedMaterial(air);
-  const shapes = {
-    conifers: [conifer(8, 7), conifer(3, 3)],
-    broadleaves: [broadleaf(1), broadleaf(0)],
-    rocks: [boulder()],
-    snags: [snag()],
-    tufts: [tuft()],
-    saplings: [conifer(4, 4)],
+/** What everything that stands on the land is made of, in every stage. */
+export function createSkins(air: Air) {
+  const { look } = air;
+  return {
+    spruce: plantMaterial(air, look.spruceLow, look.spruceHigh, {
+      sways: true,
+      through: 0.5,
+      bends: 0.14,
+      mottle: [2.4, 1.1],
+    }),
+    leafy: plantMaterial(air, look.leafLow, look.leafHigh, { sways: true, through: 1, mottle: [0.9, 1.3] }),
+    stone: plantMaterial(air, look.stoneLow, look.stoneHigh, { mottle: [0.16, 0.9] }),
+    dead: plantMaterial(air, look.deadWood, look.deadWood, { sways: true, bends: 0.2 }),
+    grassy: plantMaterial(air, look.grassGreen, look.grassStraw, { sways: true, through: 0.12 }),
+    painted: paintedMaterial(air),
+  };
+}
+export type Skins = ReturnType<typeof createSkins>;
+
+/** The near and the far shape of each kind of thing, and what is only ever near. */
+export type Shapes = Record<
+  'conifers' | 'broadleaves' | 'rocks' | 'snags' | 'tufts' | 'saplings',
+  InstancedBufferGeometry[]
+>;
+
+/** Gives back a way to plant one length of the valley, so that the page can respond in between. */
+export function createPlants(land: Land, planting: Planting, skins: Skins, setting: Setting, own: Partial<Shapes> = {}) {
+  const { spruce, leafy, stone, dead, grassy, painted } = skins;
+  const { undergrowth, growth } = setting;
+  const shapes: Shapes = {
+    conifers: own.conifers ?? [conifer(8, 7), conifer(3, 3)],
+    broadleaves: own.broadleaves ?? [broadleaf(1), broadleaf(0)],
+    rocks: own.rocks ?? [boulder()],
+    snags: own.snags ?? [snag()],
+    tufts: own.tufts ?? [tuft()],
+    saplings: own.saplings ?? [conifer(4, 4)],
   };
 
   /** Sorted into the lengths of the valley. In no order there, so that leaving out the last of them thins the woods evenly. */
@@ -748,8 +756,8 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
     planting.rocks,
   ].map(sorted);
 
-  return Array.from({ length: LOOP / LENGTH }, (_, index) => {
-    const { geometry, homes } = people(land, index);
+  return (index: number) => {
+    const { geometry, homes } = people(land, index, setting);
     const inTheWay = (plant: Placed) =>
       homes.some(({ x, along }) => Math.abs(plant.along - along) < 11 && Math.hypot(plant.x - x, plant.along - along) < 11);
     const here = (placed: Placed[][]) => placed[index].filter((plant) => !inTheWay(plant));
@@ -761,8 +769,8 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
     };
     const conifers = here(allConifers);
     const broadleaves = here(allBroadleaves);
-    const isDead = ({ luck }: Placed) => (luck * 41) % 1 < 0.035;
-    const tufts = grass(land, index).filter((plant) => !inTheWay(plant));
+    const isDead = ({ luck }: Placed) => (luck * 41) % 1 < undergrowth.snags;
+    const tufts = (undergrowth.grass ? grass(land, index) : []).filter((plant) => !inTheWay(plant));
     /** Seen only by the sun: simple shapes are enough for a shadow. */
     const shadowsOnly = [
       make(shapes.conifers[1], conifers, spruce, 0.02),
@@ -776,7 +784,7 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
       make(shapes.conifers[0], conifers.filter((tree) => !isDead(tree)), spruce, 0.02),
       make(shapes.snags[0], conifers.filter(isDead), dead, 0.02),
       make(shapes.tufts[0], tufts, grassy, 0),
-      make(shapes.saplings[0], saplings(land, conifers), spruce, 0.02),
+      make(shapes.saplings[0], undergrowth.saplings ? saplings(land, conifers, growth.conifers) : [], spruce, 0.02),
       make(shapes.broadleaves[0], broadleaves, leafy, 0.05),
       make(shapes.rocks[0], here(allRocks), stone, 0.12),
     ];
@@ -787,8 +795,9 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
     ];
     const built = new Mesh(geometry, painted);
     built.receiveShadow = true;
+    const all = [...fine, ...coarse, ...shadowsOnly, bushes, built];
     return {
-      meshes: [...fine, ...coarse, ...shadowsOnly, bushes, built],
+      meshes: all.filter(({ geometry, userData }) => userData.count ?? geometry.getAttribute('position').count),
       /** Fine shapes nearby, plain ones far away, and none where it is bare. Only what is near casts a shadow. */
       setFine(isFine: boolean, isFar: boolean, isBare = false) {
         for (const mesh of [...fine, ...shadowsOnly, bushes]) mesh.visible = isFine;
@@ -800,6 +809,6 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
         built.castShadow = isFine;
       },
     };
-  });
+  };
 }
 

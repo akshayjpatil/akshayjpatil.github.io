@@ -37,11 +37,12 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
-import type { Node } from 'three/webgpu';
+import type { Material, Node, TextureNode } from 'three/webgpu';
 import type { Air } from './air';
-import { COLUMNS, HALF_WIDTH, LOOP, MAP_COLUMNS, ROWS, SUN, SUNLIGHT, SKYLIGHT, type Land } from './land';
+import { COLUMNS, HALF_WIDTH, LOOP, MAP_COLUMNS, ROWS, type Land } from './land';
 import { plainLand, plainWater, setPlain } from './plain';
 import { clamp, mix as blend, noise, smooth } from './noise';
+import type { Setting } from './settings';
 
 /** The valley is drawn in this many lengths, so that those out of view cost nothing. */
 export const LENGTHS = 8;
@@ -50,17 +51,6 @@ const LENGTH_ROWS = ROWS / LENGTHS;
 /** How far the edge of a length hangs down, to hide the gap where a finer one meets a coarser one. */
 const SKIRT = 14;
 
-const colour = (r: number, g: number, b: number) => vec3(r, g, b);
-const PINE = colour(0.034, 0.062, 0.03);
-const TUSSOCK = colour(0.06, 0.1, 0.022);
-const DIRT = colour(0.15, 0.108, 0.066);
-const FLOWERS_PALE = colour(0.82, 0.78, 0.68);
-const FLOWERS_BRIGHT = colour(0.8, 0.5, 0.05);
-const ROCK_RUST = colour(0.3, 0.215, 0.15);
-const WET_SAND = colour(0.105, 0.088, 0.066);
-const LAKE_BED = colour(0.3, 0.275, 0.17);
-const SHALLOWS = colour(0.06, 0.19, 0.165);
-const FOAM = colour(0.82, 0.86, 0.87);
 /** How much sun the wet band by the water throws back, against dry ground. */
 const WET_SHADE = 0.85;
 
@@ -76,7 +66,7 @@ export function shadeBy(material: MeshLambertNodeMaterial, sunlit: Node<'float'>
   material.receivedShadowNode = shaded as unknown as () => Node;
 }
 
-function landMaterial({ patterns, sun }: Air) {
+function landMaterial({ patterns, look, sun }: Air) {
   const material = new MeshLambertNodeMaterial();
   const cover = attribute<'vec4'>('cover', 'vec4');
   const height = positionWorld.y;
@@ -95,28 +85,28 @@ function landMaterial({ patterns, sun }: Air) {
 
     // Meadow: green in the damp hollows, straw on the dry rises, and never one flat tone.
     const dry = smoothstep(0.36, 0.66, large.r.mul(0.6).add(huge.g.mul(0.4)).add(height.mul(0.0016)));
-    const meadow = mix(colour(0.085, 0.128, 0.034), colour(0.29, 0.232, 0.085), dry).toVar();
+    const meadow = mix(look.meadowDamp, look.meadowDry, dry).toVar();
     meadow.mulAssign(medium.g.sub(0.5).mul(1.1).add(1));
     meadow.mulAssign(small.g.sub(0.5).mul(1.2).mul(close).add(1));
 
     // Tussocks with clear edges, and bare earth where the grass is worn away.
     const tussocks = smoothstep(0.5, 0.6, small.g.mul(0.6).add(medium.g.mul(0.4)));
-    meadow.assign(mix(meadow, TUSSOCK, tussocks.mul(close).mul(0.6)));
+    meadow.assign(mix(meadow, look.tussock, tussocks.mul(close).mul(0.6)));
     const worn = smoothstep(0.4, 0.34, medium.r.add(small.g.sub(0.5).mul(0.3)));
-    meadow.assign(mix(meadow, DIRT, worn.mul(0.55)));
+    meadow.assign(mix(meadow, look.dirt, worn.mul(0.55)));
 
     // Blades: drawn out along the valley, so that they still show when looked at from low down.
     const blades = patterns.sample(place.div(vec2(9, 64)).add(vec2(medium.r.mul(0.35), 0))).toVar();
     const near = smoothstep(320, 50, far).toVar();
     meadow.mulAssign(mix(float(1), smoothstep(0.32, 0.68, blades.g).mul(1.1).add(0.45), near));
     const flowers = smoothstep(0.54, 0.62, large.g).mul(smoothstep(0.62, 0.7, blades.w)).mul(smoothstep(0.5, 0.6, small.z)).mul(near);
-    meadow.assign(mix(meadow, mix(FLOWERS_PALE, FLOWERS_BRIGHT, smoothstep(0.45, 0.55, huge.r)), flowers.mul(0.8)));
+    meadow.assign(mix(meadow, mix(look.flowersPale, look.flowersBright, smoothstep(0.45, 0.55, huge.r)), flowers.mul(0.8)));
 
     // Forest: crowns lighter than the gaps between them.
     const crownsAt = place.div(vec2(56, 64)).add(vec2(0.37, 0.11)).toVar();
     const crowns = patterns.sample(crownsAt).g.toVar();
     const tufts = mix(float(0.5), patterns.sample(place.div(32)).g, close.mul(0.8).add(0.2));
-    const forest = PINE.mul(smoothstep(0.32, 0.72, crowns.mul(0.5).add(tufts.mul(0.5))).mul(0.8).add(0.5)).toVar();
+    const forest = look.pine.mul(smoothstep(0.32, 0.72, crowns.mul(0.5).add(tufts.mul(0.5))).mul(0.8).add(0.5)).toVar();
     // A crown is bright where the next step towards the sun is lower, and dark where it is higher.
     const sunward = patterns.sample(crownsAt.add(normalize(sun.xz).mul(0.016))).g;
     forest.mulAssign(crowns.sub(sunward).mul(1.3).add(1).clamp(0.6, 1.4));
@@ -127,33 +117,37 @@ function landMaterial({ patterns, sun }: Air) {
 
     // Rock in tilted beds, with grass left on the ledges.
     const beds = patterns.sample(side.div(vec2(512, 170))).r;
-    const tilted = height.add(side.x.mul(0.125)).add(medium.r.mul(4)).add(large.r.mul(34));
-    const layers = vec2(side.x.div(1024), tilted.div(150)).toVar();
+    const tilted = height.add(side.x.mul(look.tilt)).add(medium.r.mul(4)).add(large.r.mul(look.tilt).mul(272));
+    const layers = vec2(side.x, tilted).div(look.beds).toVar();
     const strata = patterns.sample(layers).g.toVar();
     const above = patterns.sample(layers.add(vec2(0, 0.011))).g;
     // Upright joints. Only the deepest count, so that they melt away with distance instead of flickering.
     const joints = patterns.sample(vec2(place.y.add(place.x.mul(0.2)).div(64), height.add(medium.r.mul(20)).div(260))).toVar();
     const grain = mix(medium.g, joints.g, upright);
     const tone = beds.mul(0.4).add(strata.mul(0.4)).add(grain.mul(0.2));
-    const rock = mix(colour(0.115, 0.108, 0.105), colour(0.34, 0.31, 0.28), smoothstep(0.36, 0.64, tone)).toVar();
-    rock.assign(mix(rock, ROCK_RUST, smoothstep(0.5, 0.68, large.r).mul(0.45)));
+    const rock = mix(look.rockDark, look.rockLight, smoothstep(0.36, 0.64, tone)).toVar();
+    rock.assign(mix(rock, look.rust, smoothstep(0.5, 0.68, large.r).mul(0.45)));
+    rock.assign(mix(rock, look.band, smoothstep(0.56, 0.62, strata).mul(look.bands)));
     // The top of a bed catches the light, and the one below it lies in its shadow.
-    rock.mulAssign(strata.sub(above).mul(mix(1.1, 3.2, close)).add(1).clamp(0.5, 1.4));
-    rock.mulAssign(smoothstep(0.38, 0.28, joints.g).mul(upright).mul(0.5).oneMinus());
+    rock.mulAssign(strata.sub(above).mul(mix(1.1, 3.2, close)).mul(look.relief).add(1).clamp(0.5, 1.4));
+    rock.mulAssign(smoothstep(0.38, 0.28, joints.g).mul(upright).mul(look.relief).mul(0.5).oneMinus());
     const bare = smoothstep(0.3, 0.62, cover.y.add(medium.g.sub(0.5).mul(0.5)).add(strata.sub(0.5).mul(0.7)));
     result.assign(mix(result, rock, bare));
 
-    result.assign(mix(result, colour(0.78, 0.82, 0.88), smoothstep(0.35, 0.6, cover.z.add(medium.g.sub(0.5).mul(0.7)))));
+    const warmth = look.riverLight.mul(exp(height.div(-6))).add(1).toVar();
+    result.mulAssign(warmth);
+    result.assign(mix(result, look.snow, smoothstep(0.35, 0.6, cover.z.add(medium.g.sub(0.5).mul(0.7)))));
 
     // The beach: pale stones, dark where the water has wet them.
-    const stones = mix(colour(0.2, 0.175, 0.14), colour(0.4, 0.36, 0.3), small.g).toVar();
-    stones.mulAssign(mix(float(1), smoothstep(0.34, 0.62, small.z).mul(1.1).add(0.45), close));
+    const stones = mix(look.stonesDark, look.stonesLight, small.g).toVar();
+    stones.mulAssign(mix(float(1), smoothstep(0.34, 0.62, small.z).mul(1.1).add(0.45), close.mul(look.relief)));
     const wash = height.add(medium.g.sub(0.5).mul(0.9)).toVar();
-    stones.assign(mix(WET_SAND, stones, smoothstep(0.3, 0.62, wash)));
+    stones.assign(mix(look.wetSand, stones, smoothstep(0.3, 0.62, wash)));
     // Under water: a pale bed. At the highest reach of the waves: a line of weed and driftwood.
-    stones.assign(mix(stones, LAKE_BED.mul(small.g.add(0.5)), smoothstep(-0.05, -0.4, height)));
+    stones.assign(mix(stones, look.bed.mul(small.g.add(0.5)), smoothstep(-0.05, -0.4, height)));
     const drift = smoothstep(0.75, 0.95, wash).mul(smoothstep(1.2, 1, wash)).mul(smoothstep(0.46, 0.56, small.w));
     stones.mulAssign(drift.mul(0.6).oneMinus());
+    stones.mulAssign(warmth);
     result.assign(mix(result, stones, smoothstep(0.35, 0.75, cover.w.add(medium.g.sub(0.5).mul(0.5)))));
     result.mulAssign(smoothstep(0.05, 0.55, height).mul(1 - WET_SHADE).add(WET_SHADE));
     return result;
@@ -177,9 +171,8 @@ function landMaterial({ patterns, sun }: Air) {
  * The lake. It mirrors the sky, and the mountains too: each point follows its
  * reflected ray over the map of the valley until the ray meets the ground.
  */
-function waterMaterial(air: Air, map: DataTexture) {
-  const { patterns, clock, sun, sky, mist } = air;
-  const seen = texture(map);
+function waterMaterial(air: Air, seen: TextureNode) {
+  const { patterns, clock, look, sun, sky, mist } = air;
   const material = new MeshBasicNodeMaterial({ transparent: true });
   const deep = attribute<'float'>('deep', 'float');
   const far = positionWorld.sub(cameraPosition).length();
@@ -222,8 +215,8 @@ function waterMaterial(air: Air, map: DataTexture) {
     mirrored.assign(mirrored.mul(open).add(land));
 
     // Looking down, the lake shows its own colour: the bed near the shore and green-blue farther out.
-    const depths = mix(colour(0.17, 0.185, 0.12), colour(0.012, 0.062, 0.072), smoothstep(0, 5, deep)).toVar();
-    depths.assign(mix(depths, SHALLOWS, smoothstep(0.4, 2.2, deep).mul(smoothstep(7, 2.6, deep)).mul(0.6)));
+    const depths = mix(look.shallows, look.depths, smoothstep(0, 5, deep)).toVar();
+    depths.assign(mix(depths, look.shelf, smoothstep(0.4, 2.2, deep).mul(smoothstep(7, 2.6, deep)).mul(0.6)));
     const result = mix(depths, mirrored, shine.mul(0.94).add(0.03)).toVar();
 
     // The sun, broken up by the ripples.
@@ -233,7 +226,7 @@ function waterMaterial(air: Air, map: DataTexture) {
     const across = patterns.sample(place.div(16).add(vec2(clock.mul(-0.03), clock.mul(0.021)))).g;
     const sparkle = smoothstep(0.52, 0.64, fine.g.mul(0.55).add(across.mul(0.45)));
     const glitter = pow(glint, 700).mul(34).mul(sparkle).add(pow(glint, 90).mul(sparkle.mul(0.5).add(0.32)));
-    result.addAssign(vec3(1, 0.8, 0.52).mul(glitter));
+    result.addAssign(look.glitter.mul(glitter));
 
     // Small waves break in a thin, uneven line along the shore.
     const wash = patterns.sample(place.div(24).add(vec2(clock.mul(0.012), 0))).g;
@@ -243,7 +236,7 @@ function waterMaterial(air: Air, map: DataTexture) {
     const crest = smoothstep(0.6, 0.92, wave).mul(smoothstep(1, 0.95, wave));
     const lines = crest.mul(smoothstep(2.4, 0.5, deep)).mul(smoothstep(0.42, 0.52, fine.g.mul(0.5).add(wash.mul(0.5))));
     const reach = smoothstep(600, 150, far);
-    return mix(result, FOAM, max(edge.mul(0.55), lines.mul(reach).mul(0.8)));
+    return mix(result, look.foam, max(edge.mul(0.55), lines.mul(reach).mul(0.8)));
   })();
   // The bed shows through where it is shallow, unless the water is seen so flat that it only mirrors.
   const flat = pow(normalize(cameraPosition.sub(positionWorld)).y.oneMinus(), 6);
@@ -253,8 +246,7 @@ function waterMaterial(air: Air, map: DataTexture) {
 }
 
 /** Peaks beyond the valley. They keep their distance, as distant things seem to. */
-function farPeaks(air: Air) {
-  const { patterns, mist } = air;
+function peakShape({ base, crest: most, form }: Setting['peaks']) {
   const across = 320;
   const rings = 21;
   /** Rings are this much of the way between the broad folds of the land. */
@@ -268,7 +260,18 @@ function farPeaks(air: Air) {
       crest += (1 - Math.abs(noise(t * 2 ** i * 0.55 + i * 9, ring * fold * 0.45 * 1.6 ** i + 3, 256, 256))) ** 2 * size;
     }
     const shape = Math.sin((ring / (rings - 1)) * Math.PI);
-    return -120 + (900 + 1500 * crest) * Math.pow(shape, 0.8) * blend(0.62, 1.05, smooth(-0.3, 0.5, noise(t * 0.5, 7, 256, 256)));
+    if (form === 'tables') {
+      const land = noise(t * 0.9, ring * fold * 0.3 + 5, 256, 256) + 0.25 * noise(t * 5, ring * fold + 9, 256, 256);
+      return -120 + (base * smooth(-0.1, 0, land) + most * smooth(0.22, 0.3, land)) * Math.min(1, shape * 2.2);
+    }
+    if (form === 'cones') {
+      // Three volcanoes, whose tops have fallen in, above low hills.
+      for (const [place, wide, tall] of [[-5.5, 5.5, 0.55], [1.5, 5.5, 1], [8.5, 5.5, 0.5]]) {
+        const up = 1 - Math.hypot(t - place, (ring * fold - 4) * 0.55) / wide;
+        crest = Math.max(crest * 0.35, up > 0 ? tall * Math.min(up, 0.86) ** 1.3 * 1.4 : 0);
+      }
+    }
+    return -120 + (base + most * crest) * Math.pow(shape, 0.8) * blend(0.62, 1.05, smooth(-0.3, 0.5, noise(t * 0.5, 7, 256, 256)));
   };
   for (let ring = 0; ring < rings; ring++) {
     for (let i = 0; i <= across; i++) {
@@ -286,34 +289,35 @@ function farPeaks(air: Air) {
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(points), 3));
   geometry.setIndex(order);
   geometry.computeVertexNormals();
+  return geometry;
+}
 
+function peakMaterial(air: Air) {
+  const { patterns, mist, look, sun, inCloud } = air;
   const material = new MeshBasicNodeMaterial({ fog: false });
   material.colorNode = Fn(() => {
     const ray = normalize(positionWorld.sub(cameraPosition)).toVar();
     const height = positionWorld.y;
     const rough = patterns.sample(vec2(positionWorld.x.add(positionWorld.z), height.mul(1.6)).div(2400)).g;
-    const facing = max(dot(normalize(normalWorldGeometry), vec3(SUN.x, SUN.y, SUN.z)), 0);
+    const facing = max(dot(normalize(normalWorldGeometry), sun), 0);
     // Snow does not stay where it is steep, which lets the ridges show.
     const steep = smoothstep(0.62, 0.36, normalWorldGeometry.y.add(rough.sub(0.5).mul(0.5)));
     const snow = smoothstep(760, 1150, height.add(rough.sub(0.5).mul(1300))).mul(steep.mul(0.75).oneMinus());
-    const ground = mix(colour(0.1, 0.12, 0.12), colour(0.75, 0.8, 0.88), snow);
-    const lit = ground.mul(vec3(...SUNLIGHT).mul(facing).add(vec3(...SKYLIGHT)));
+    const ground = mix(look.peakRock, look.peakSnow, snow);
+    const lit = ground.mul(look.sunlight.mul(facing).add(look.skylight));
     // Mist fills the valleys between them and thins towards the tops.
-    const clear = smoothstep(150, 1700, height).mul(0.36);
-    return mix(mist(ray), lit, clear);
+    const clear = smoothstep(150, 1700, height).mul(look.peakClear);
+    return inCloud(mix(mist(ray), lit, clear), float(5000));
   })();
   const plain = new MeshBasicNodeMaterial({ fog: false });
   plain.colorNode = Fn(() => {
-    const facing = max(dot(normalWorldGeometry, vec3(SUN.x, SUN.y, SUN.z)), 0);
-    const lit = colour(0.55, 0.6, 0.67).mul(vec3(...SUNLIGHT).mul(facing).add(vec3(...SKYLIGHT)));
-    const clear = smoothstep(150, 1700, positionWorld.y).mul(0.36);
-    return varying(mix(mist(normalize(positionWorld.sub(cameraPosition))), lit, clear));
+    const facing = max(dot(normalWorldGeometry, sun), 0);
+    const lit = look.peakPlain.mul(look.sunlight.mul(facing).add(look.skylight));
+    const clear = smoothstep(150, 1700, positionWorld.y).mul(look.peakClear);
+    return inCloud(varying(mix(mist(normalize(positionWorld.sub(cameraPosition))), lit, clear)), float(5000));
   })();
   setPlain(material, plain);
-  const mesh = new Mesh(geometry, material);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 5;
-  return mesh;
+  return material;
 }
 
 function lengthOfLand(land: Land, index: number, step: number) {
@@ -369,7 +373,7 @@ function lengthOfLand(land: Land, index: number, step: number) {
   return { ground, water };
 }
 
-export function createGround(land: Land, air: Air) {
+function mapTexture(land: Land) {
   const data = new Uint16Array(land.map.length);
   for (let i = 0; i < data.length; i++) data[i] = DataUtils.toHalfFloat(land.map[i]);
   const map = new DataTexture(data, MAP_COLUMNS, ROWS, RGBAFormat, HalfFloatType);
@@ -377,20 +381,34 @@ export function createGround(land: Land, air: Air) {
   map.wrapT = RepeatWrapping;
   map.magFilter = map.minFilter = LinearFilter;
   map.needsUpdate = true;
+  return map;
+}
 
-  const landSurface = landMaterial(air);
-  const waterSurface = waterMaterial(air, map);
-  setPlain(landSurface, plainLand(air));
-  setPlain(waterSurface, plainWater(air));
+/** What the land, the water and the peaks of every stage are made of. */
+export function createSurfaces(air: Air) {
+  /** The valley that the water mirrors. Each stage puts its own here. */
+  const seen = texture(new DataTexture());
+  const land = landMaterial(air);
+  const water = waterMaterial(air, seen);
+  setPlain(land, plainLand(air));
+  setPlain(water, plainWater(air));
+  return { seen, land, water, peaks: peakMaterial(air) };
+}
+export type Surfaces = ReturnType<typeof createSurfaces>;
 
-  const lengths = Array.from({ length: LENGTHS }, (_, index) => {
+export function createGround(land: Land, surfaces: Surfaces, peakForm: Setting['peaks'], river: Material = surfaces.water) {
+  const peaks = new Mesh(peakShape(peakForm), surfaces.peaks);
+  peaks.frustumCulled = false;
+  peaks.renderOrder = 5;
+
+  const lengthAt = (index: number) => {
     const group = new Group();
     const levels = [1, 2].map((step) => {
       const { ground, water } = lengthOfLand(land, index, step);
       const level = new Group();
-      const earth = new Mesh(ground, landSurface);
+      const earth = new Mesh(ground, surfaces.land);
       earth.receiveShadow = true;
-      const lake = new Mesh(water, waterSurface);
+      const lake = new Mesh(water, river);
       lake.renderOrder = 20;
       level.add(earth, lake);
       group.add(level);
@@ -403,6 +421,6 @@ export function createGround(land: Land, air: Air) {
         levels[1].visible = !fine;
       },
     };
-  });
-  return { lengths, peaks: farPeaks(air) };
+  };
+  return { lengthAt, peaks, map: mapTexture(land) };
 }

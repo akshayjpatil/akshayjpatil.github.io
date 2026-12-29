@@ -460,27 +460,145 @@ test('a hidden page waits to be seen before it asks for a new device', async ({ 
   await expect.poll(() => frames(page)).toBeGreaterThan(before);
 });
 
+/** Nothing makes the page scroll sideways, or reaches past the edges of the stage. */
+async function expectAllToFit(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  const cutOff = await stage(page)
+    .locator('button:visible, p:visible:not(.visually-hidden), svg:visible')
+    .evaluateAll((els) =>
+      els.filter((el) => {
+        const { left, right, top, bottom } = el.getBoundingClientRect();
+        const box = el.closest('section')!.getBoundingClientRect();
+        return left < 0 || right > innerWidth || top < box.top || bottom > box.bottom;
+      }).length,
+    );
+  expect(cutOff).toBe(0);
+}
+
 test('nothing overflows at 320px, idle or in play', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await openPage(page);
-  const overflow = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  const cutOff = () =>
-    stage(page)
-      .locator('button:visible, p:visible:not(.visually-hidden), svg:visible')
-      .evaluateAll((els) =>
-        els.filter((el) => {
-          const { left, right } = el.getBoundingClientRect();
-          return left < 0 || right > innerWidth;
-        }).length,
-      );
-  expect(await overflow()).toBeLessThanOrEqual(0);
-  expect(await cutOff()).toBe(0);
+  await expectAllToFit(page);
   await start(page).click();
   // The widest that the score gets in practice.
   await page.locator('[data-jet-score]').evaluate((el) => (el.textContent = '88,888'));
-  expect(await overflow()).toBeLessThanOrEqual(0);
-  expect(await cutOff()).toBe(0);
+  await expectAllToFit(page);
+});
+
+/**
+ * Opens the page with a clock that the test can hurry. While it does, every
+ * frame covers a tenth of a second and nothing is drawn. Every enemy is a
+ * cruiser that passes well clear of a jet that does not move.
+ */
+async function openPageWithFastClock(page: Page) {
+  await page.addInitScript(() => {
+    // Very nearly the same number every time. Three.js tells its parts apart
+    // with random numbers, so they may not be quite equal.
+    let roll = 0.9;
+    let rolls = 0;
+    Math.random = () => roll + (rolls++ % 1_000_000) * 1e-9;
+    Object.assign(window, { aimAtTheJet: () => (roll = 0.2) });
+    const now = performance.now.bind(performance);
+    const nextFrame = requestAnimationFrame.bind(window);
+    const { submit } = GPUQueue.prototype;
+    let ahead = 0;
+    let hurrying = false;
+    performance.now = () => now() + ahead;
+    window.requestAnimationFrame = (callback) => {
+      if (!hurrying) return nextFrame((at) => callback(at + ahead));
+      return window.setTimeout(() => {
+        ahead += 100;
+        callback(performance.now());
+      }, 5);
+    };
+    GPUQueue.prototype.submit = function (...args) {
+      if (!hurrying) submit.apply(this, args);
+    };
+    Object.assign(window, { hurry: (on: boolean) => (hurrying = on) });
+  });
+  return openPage(page);
+}
+
+/** Flies on quickly until something on the stage matches, then carries on as usual. */
+async function hurryUntil(page: Page, selector: string, text = '') {
+  await page.evaluate(() => (window as unknown as { hurry: (on: boolean) => void }).hurry(true));
+  await page.waitForFunction(
+    ([selector, text]) => {
+      const there = document.querySelector(selector)?.textContent?.includes(text);
+      if (there) (window as unknown as { hurry: (on: boolean) => void }).hurry(false);
+      return there;
+    },
+    [selector, text] as const,
+    { polling: 20, timeout: 240_000 },
+  );
+}
+
+const leg = (page: Page) => page.locator('[data-jet-leg]');
+const title = (page: Page) => stage(page).locator('.title');
+
+test('after a minute the jet flies through cloud to the next stage', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors = await openPageWithFastClock(page);
+  await start(page).click();
+  await expect(leg(page)).toHaveText('Stage 1 of 4');
+  await expect(title(page)).toBeVisible();
+  await expect(title(page)).toContainText('Alpine lake');
+  await expect(page.locator('[data-jet-news]')).toHaveText('Stage 1: Alpine lake.');
+
+  await hurryUntil(page, '[data-jet-leg]', 'Stage 2 of 4');
+  await expect(page.locator('[data-jet-news]')).toHaveText('Stage 2: Red canyon.');
+  // The name comes up as the jet leaves the cloud, and goes again.
+  await hurryUntil(page, '[data-jet][data-titled]');
+  await expect(title(page)).toBeVisible();
+  await expect(title(page)).toContainText('Red canyon');
+  await expect(title(page)).toBeHidden({ timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
+
+test('"Fly again" starts at the stage reached, and quitting goes back to the first', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openPageWithFastClock(page);
+  await start(page).click();
+  await hurryUntil(page, '[data-jet][data-titled] [data-jet-title-number]', 'Stage 2');
+  await expectAllToFit(page);
+  // The stage's name stays clear of the gauges above it.
+  const gauges = (await stage(page).locator('.gauges').boundingBox())!;
+  expect((await title(page).boundingBox())!.y).toBeGreaterThanOrEqual(gauges.y + gauges.height);
+  // From now on every enemy heads for the player, and before long they all shoot.
+  await page.evaluate(() => (window as unknown as { aimAtTheJet: () => void }).aimAtTheJet());
+  await hurryUntil(page, '[data-jet][data-state="over"]');
+  await expect(page.locator('[data-jet-reached]')).toHaveText('You reached stage 2, Red canyon.');
+  await expectAllToFit(page);
+
+  await button(page, 'Fly again').click();
+  await expect(leg(page)).toHaveText('Stage 2 of 4');
+  await expect(title(page)).toContainText('Red canyon');
+  await expect(page.locator('[data-jet-hulls]')).toHaveAttribute('data-left', '3');
+
+  await button(page, 'Quit').click();
+  await start(page).click();
+  await expect(leg(page)).toHaveText('Stage 1 of 4');
+});
+
+test('flying all four stages wins, and "Fly again" starts over', async ({ page }) => {
+  test.setTimeout(400_000);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const errors = await openPageWithFastClock(page);
+  await start(page).click();
+  await hurryUntil(page, '[data-jet][data-state="over"]');
+  await expect(page.locator('[data-jet-reached]')).toHaveText('All four stages flown.');
+  await expect(stage(page).getByText(/^[\d,]+ points$/)).toBeVisible();
+  await expect(page.locator('[data-jet-news]')).toContainText('All four stages flown.');
+  await expect(page.locator('[data-jet-news]')).not.toContainText('Shot down.');
+  await expectAllToFit(page);
+  await expect(button(page, 'Fly again')).toBeFocused();
+  await button(page, 'Fly again').click();
+  await expect(leg(page)).toHaveText('Stage 1 of 4');
+  expect(errors).toEqual([]);
 });
 
 test('the stage is not printed', async ({ page }) => {
