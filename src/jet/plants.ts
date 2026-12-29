@@ -32,12 +32,13 @@ import {
 import type { Node } from 'three/webgpu';
 import type { Air } from './air';
 import { LENGTH, shadeBy } from './ground';
-import { LOOP, middle, type Land, type Placed, type Planting } from './land';
+import { middle, type Land, type Placed, type Planting } from './land';
 import { noise, randomFrom } from './noise';
 import { plainMaterial, setPlain } from './plain';
+import type { Setting } from './settings';
 
 /** Collects triangles with a shade for each corner. */
-class Shape {
+export class Shape {
   points: number[] = [];
   normals: number[] = [];
   /** How light each corner is: dark near the trunk, light at the tips. The second number is 1 for wood. */
@@ -144,9 +145,7 @@ function boulder() {
 /** Things that only the sun's shadow camera draws. */
 export const SHADOW_LAYER = 1;
 
-type Rgb = readonly [number, number, number];
-
-function plantMaterial(air: Air, low: Rgb, high: Rgb, options: { sways?: boolean; through?: number } = {}) {
+function plantMaterial(air: Air, low: Node<'vec3'>, high: Node<'vec3'>, options: { sways?: boolean; through?: number } = {}) {
   const material = new MeshLambertNodeMaterial(options.sways ? { side: DoubleSide } : {});
   // Where it stands and its size, then its turn, its luck, and how much sun gets there.
   const spot = attribute<'vec4'>('spot', 'vec4');
@@ -160,22 +159,22 @@ function plantMaterial(air: Air, low: Rgb, high: Rgb, options: { sways?: boolean
     const point = turned(positionGeometry.mul(vec3(girth, 1, girth))).mul(spot.w).toVar();
     if (options.sways) {
       const push = sin(air.clock.mul(1.3).add(spot.x.mul(0.05)).add(kind.z.mul(6)));
-      point.x.addAssign(push.mul(pow(positionGeometry.y, 2)).mul(0.22));
+      point.x.addAssign(push.mul(pow(positionGeometry.y, 2)).mul(0.22).mul(air.look.sway));
     }
     return point.add(spot.xyz);
   })();
   const normal = turned(normalGeometry);
   material.normalNode = transformNormalToView(normalize(normal));
   material.colorNode = Fn(() => {
-    const leaf = mix(vec3(...low), vec3(...high), kind.z).mul(tone.x);
-    return mix(leaf, vec3(0.1, 0.075, 0.055), tone.y);
+    const leaf = mix(low, high, kind.z).mul(tone.x);
+    return mix(leaf, air.look.wood, tone.y);
   })();
   if (options.through) {
     // Leaves glow a little when the sun is behind them.
     const into = max(dot(normalize(positionWorld.sub(cameraPosition)), air.sun), 0);
-    const leaf = mix(vec3(...low), vec3(...high), kind.z).mul(tone.x);
+    const leaf = mix(low, high, kind.z).mul(tone.x);
     material.emissiveNode = leaf
-      .mul(vec3(2.6, 2.4, 0.9))
+      .mul(air.look.leafGlow)
       .mul(pow(into, 3))
       .mul(kind.w)
       .mul(float(1).sub(tone.y))
@@ -210,7 +209,7 @@ function instances(shape: InstancedBufferGeometry, placed: Placed[], sink: numbe
 }
 
 /** Cabins by the water and small sailing boats, so that the size of everything else can be told. */
-function people(land: Land, index: number) {
+function people(land: Land, index: number, { homes: settled, boats }: Setting) {
   const random = randomFrom(index + 77);
   const points: number[] = [];
   const colours: number[] = [];
@@ -265,7 +264,7 @@ function people(land: Land, index: number) {
 
   const start = index * LENGTH;
   const homes: { x: number; along: number }[] = [];
-  if (index % 2 === 0) {
+  if (settled && index % 2 === 0) {
     const side = index % 4 ? -1 : 1;
     const heart = start + 200 + random() * 160;
     for (let i = 0; i < 6; i++) {
@@ -284,7 +283,7 @@ function people(land: Land, index: number) {
       }
     }
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < boats; i++) {
     const along = start + random() * LENGTH;
     const across = (random() < 0.5 ? -1 : 1) * (38 + random() * 34);
     const x = middle(along) + across;
@@ -298,24 +297,36 @@ function people(land: Land, index: number) {
   return { geometry, homes };
 }
 
-export function createPlants(land: Land, planting: Planting, air: Air) {
-  const spruce = plantMaterial(air, [0.026, 0.05, 0.026], [0.062, 0.095, 0.036], { sways: true, through: 0.5 });
-  const leafy = plantMaterial(air, [0.038, 0.066, 0.018], [0.115, 0.105, 0.028], { sways: true, through: 1 });
-  const stone = plantMaterial(air, [0.13, 0.125, 0.12], [0.31, 0.28, 0.25]);
+/** What everything that stands on the land is made of, in every stage. */
+export function createSkins(air: Air) {
+  const { look } = air;
+  const spruce = plantMaterial(air, look.spruceLow, look.spruceHigh, { sways: true, through: 0.5 });
+  const leafy = plantMaterial(air, look.leafLow, look.leafHigh, { sways: true, through: 1 });
+  const stone = plantMaterial(air, look.stoneLow, look.stoneHigh);
   const painted = new MeshLambertNodeMaterial({ vertexColors: true, side: DoubleSide });
   shadeBy(painted, float(1));
   setPlain(painted, plainMaterial(air, attribute<'vec3'>('color', 'vec3'), { side: DoubleSide }));
-  const shapes = {
-    conifers: [conifer(5, 6), conifer(3, 3)],
-    broadleaves: [broadleaf(1), broadleaf(0)],
-    rocks: [boulder()],
+  return { spruce, leafy, stone, painted };
+}
+export type Skins = ReturnType<typeof createSkins>;
+
+/** The near and the far shape of each kind of thing. */
+export type Shapes = Record<'conifers' | 'broadleaves' | 'rocks', InstancedBufferGeometry[]>;
+
+/** Gives back a way to plant one length of the valley, so that the page can respond in between. */
+export function createPlants(land: Land, planting: Planting, skins: Skins, setting: Setting, own: Partial<Shapes> = {}) {
+  const { spruce, leafy, stone, painted } = skins;
+  const shapes: Shapes = {
+    conifers: own.conifers ?? [conifer(5, 6), conifer(3, 3)],
+    broadleaves: own.broadleaves ?? [broadleaf(1), broadleaf(0)],
+    rocks: own.rocks ?? [boulder()],
   };
 
-  return Array.from({ length: LOOP / LENGTH }, (_, index) => {
-    const { geometry, homes } = people(land, index);
+  return (index: number) => {
+    const { geometry, homes } = people(land, index, setting);
     const inTheWay = (plant: Placed) =>
       homes.some(({ x, along }) => Math.hypot(plant.x - x, plant.along - along) < 11);
-    const here = (placed: Placed[]) => 
+    const here = (placed: Placed[]) =>
       // In no order, so that leaving out the last of them thins the woods evenly.
       placed
         .filter(({ along }) => Math.floor(along / LENGTH) === index)
@@ -350,8 +361,9 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
     ];
     const built = new Mesh(geometry, painted);
     built.receiveShadow = true;
+    const all = [...fine, ...coarse, ...shadowsOnly, bushes, built];
     return {
-      meshes: [...fine, ...coarse, ...shadowsOnly, bushes, built],
+      meshes: all.filter(({ geometry, userData }) => userData.count ?? geometry.getAttribute('position').count),
       /** Fine shapes nearby, plain ones far away, and none where it is bare. Only what is near casts a shadow. */
       setFine(isFine: boolean, isFar: boolean, isBare = false) {
         for (const mesh of [...fine, ...shadowsOnly, bushes]) mesh.visible = isFine;
@@ -363,6 +375,6 @@ export function createPlants(land: Land, planting: Planting, air: Air) {
         built.castShadow = isFine;
       },
     };
-  });
+  };
 }
 

@@ -2,10 +2,11 @@ import { expect, test } from 'vitest';
 import { survey } from '../../src/jet/jobs';
 import { buildLand, readable } from '../../src/jet/land';
 import { surveyLand } from '../../src/jet/survey';
+import { stages } from '../../src/lib/stages';
 
-test('what a worker hands over reads the same as the land it was made from', async () => {
-  const [land, { numbers }] = await Promise.all([buildLand(), survey('lake')]);
-  const copy = readable(structuredClone(numbers));
+test.each(stages)('what a worker hands over of $id reads the same as the land it was made from', async ({ id }) => {
+  const [land, { numbers }] = await Promise.all([buildLand(id), survey(id)]);
+  const copy = readable(structuredClone(numbers), id);
   for (const [x, along] of [[-300, 10], [0, 2000], [240, 4090]]) {
     expect(copy.groundAt(x, along)).toBe(land.groundAt(x, along));
     expect(copy.sunAt(x, along)).toBe(land.sunAt(x, along));

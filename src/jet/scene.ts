@@ -2,30 +2,32 @@
 import {
   DirectionalLight,
   HemisphereLight,
+  Group,
   Mesh,
   Color,
   Object3D,
   PerspectiveCamera,
   Scene,
   Vector3,
+  type Material,
   type WebGPURenderer,
 } from 'three/webgpu';
 import { speedAt, type Game, type GameEvent } from '../lib/jet';
+import { stages } from '../lib/stages';
 import { createAir } from './air';
 import { Effects } from './effects';
-import { createGround, LENGTH, LENGTHS } from './ground';
-import { LOOP, middle, SKYLIGHT, slant, SUN, SUNLIGHT } from './land';
+import { createGround, createSurfaces, LENGTH, LENGTHS, type Surfaces } from './ground';
+import { LOOP, middle, slant } from './land';
 import { clamp, mix, smooth } from './noise';
 import { createPlanes, ENGINE, MOST_ENEMIES, WING_TIP } from './planes';
 import { plainOf } from './plain';
-import { createPlants, SHADOW_LAYER } from './plants';
-import type { FirstSurvey } from './survey';
+import { createPlants, createSkins, SHADOW_LAYER, type Skins } from './plants';
+import { settings, type Setting } from './settings';
+import { surveyLand, type FirstSurvey, type Surveyed } from './survey';
 
 /** Metres a second at take-off. The valley goes by slower than the enemies come. */
 const FLYING_SPEED = 92;
 const IDLE_SPEED = 55;
-/** A good place to be seen before the first flight: a lake with an island ahead. */
-const FIRST_VIEW = 190;
 const SHADOW_REACH = 175;
 const SHADOW_SIZE = 1024;
 /** Behind the jet, and above it. */
@@ -36,6 +38,67 @@ const SHOT = [5, 0.55, 0.12] as const;
 const AFTERBURNER = [3.4, 1.3, 0.5] as const;
 const VAPOUR = [0.9, 0.95, 1] as const;
 const SIGHT = [1.5, 1.6, 1.6] as const;
+const EMBER = [7, 1.9, 0.3] as const;
+/** How many embers rise around the jet over lava, and the space that they fill. */
+const EMBERS = 34;
+const EMBER_SPACE = { across: 90, up: 44, ahead: 256 };
+/** Wisps that rush by inside a cloud. */
+const WISPS = 16;
+
+const LAVA = stages.findIndex(({ id }) => id === 'lava');
+
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve));
+
+type Air = ReturnType<typeof createAir>;
+
+/** Everything that is there for one stage only. */
+interface Scenery {
+  setting: Setting;
+  group: Group;
+  lengths: ReturnType<ReturnType<typeof createGround>['lengthAt']>[];
+  plants: ReturnType<ReturnType<typeof createPlants>>[];
+  peaks: Mesh;
+  map: ReturnType<typeof createGround>['map'];
+  /** The renderer that has got it ready to draw. */
+  warmFor?: WebGPURenderer;
+}
+
+/** Makes a stage from its numbers, stopping often so that no picture is late. */
+async function createScenery(
+  stage: number,
+  { land, planting }: Surveyed,
+  surfaces: Surfaces,
+  skins: Skins,
+  air: Air,
+): Promise<Scenery> {
+  const { id } = stages[stage];
+  const setting = settings[id];
+  const group = new Group();
+  // Only the first stage is needed at once. The rest of the code comes with the later ones.
+  const own = id === 'lake' ? {} : (await import('./shapes')).shapesOf(id);
+  await breathe();
+  let river;
+  if (id === 'lava') {
+    const { createRiver, createStars } = await import('./lava');
+    river = createRiver(air);
+    group.add(createStars(air));
+    await breathe();
+  }
+  const { lengthAt, peaks, map } = createGround(land, surfaces, setting.peaks, river);
+  group.add(peaks);
+  await breathe();
+  const plantsAt = createPlants(land, planting, skins, setting, own);
+  const [lengths, plants]: [Scenery['lengths'], Scenery['plants']] = [[], []];
+  for (let index = 0; index < LENGTHS; index++) {
+    await breathe();
+    lengths.push(lengthAt(index));
+    await breathe();
+    plants.push(plantsAt(index));
+    lengths[index].group.add(...plants[index].meshes);
+    group.add(lengths[index].group);
+  }
+  return { setting, group, lengths, plants, peaks, map };
+}
 
 export class World {
   /** Leaves out what is fine and near, and the shadows, for a slow graphics card. */
@@ -48,7 +111,7 @@ export class World {
   private readonly sun = new DirectionalLight();
   private readonly helper = new Object3D();
   /** How far up the valley the jet is. It goes back to the start at the end of the loop. */
-  private along = FIRST_VIEW;
+  private along = settings.lake.start;
   private player = { x: 0, y: 19, vx: 0, vy: 0 };
   private roll = 0;
   private pitch = 0;
@@ -62,15 +125,26 @@ export class World {
   private trails: { left: Vector3; right: Vector3; strength: number }[] = [];
   private narrow = false;
 
+  /** The stage that is seen, counted from 0. */
+  shown = 0;
+  /** What is ready of each stage, and what is still being made. */
+  private readonly sceneries: (Scenery | undefined)[] = [];
+  private readonly loading = new Map<number, Promise<void>>();
+  /** The renderer in use, which can be another after the graphics card was lost. */
+  private renderer: WebGPURenderer | null = null;
+  private readonly sky = new HemisphereLight(new Color(), new Color(), Math.PI);
+  private readonly toSun = new Vector3();
+  private readonly oldCloud = new Vector3();
+
   private constructor(
-    private readonly air: ReturnType<typeof createAir>,
-    private readonly ground: ReturnType<typeof createGround>,
-    private readonly plants: ReturnType<typeof createPlants>,
+    private readonly air: Air,
+    private readonly surfaces: Surfaces,
+    private readonly skins: Skins,
+    lake: Scenery,
     private readonly planes: ReturnType<typeof createPlanes>,
   ) {
-    const { scene, sun } = this;
+    const { scene, sun, sky } = this;
     scene.fogNode = air.fog;
-    sun.color.setRGB(...SUNLIGHT);
     sun.intensity = Math.PI;
     sun.castShadow = true;
     sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
@@ -79,27 +153,115 @@ export class World {
     sun.shadow.bias = -0.0006;
     const reach = { left: -SHADOW_REACH, right: SHADOW_REACH, top: SHADOW_REACH, bottom: -SHADOW_REACH };
     Object.assign(sun.shadow.camera, reach, { near: 10, far: 900 });
-    const sky = new HemisphereLight(new Color(...SKYLIGHT), new Color(0.2, 0.19, 0.13), Math.PI);
-    scene.add(sun, sun.target, sky, air.dome, ground.peaks);
-    ground.lengths.forEach(({ group }, index) => {
-      group.add(...plants[index].meshes);
-      scene.add(group);
-    });
+    scene.add(sun, sun.target, sky, air.dome);
+    this.sceneries[0] = lake;
+    this.putUp(lake);
     scene.add(planes.player, ...Object.values(planes.enemies).map(({ mesh }) => mesh), this.effects.mesh);
     planes.player.rotation.order = this.helper.rotation.order = 'YXZ';
   }
 
   /** Makes everything, stopping often so that the page can respond. */
   static async build(surveyed: FirstSurvey) {
-    const breathe = () => new Promise<void>((resolve) => setTimeout(resolve));
-    const [{ land, planting }, patterns] = await surveyed;
+    const [land, patterns] = await surveyed;
     const air = createAir(patterns);
     await breathe();
-    const ground = createGround(land, air);
+    const surfaces = createSurfaces(air);
+    const skins = createSkins(air);
     await breathe();
-    const plants = createPlants(land, planting, air);
+    const lake = await createScenery(0, land, surfaces, skins, air);
     await breathe();
-    return new World(air, ground, plants, createPlanes(air));
+    return new World(air, surfaces, skins, lake, createPlanes(air));
+  }
+
+  /** Whether a stage can be shown at once. */
+  has(stage: number) {
+    return this.sceneries[stage] !== undefined;
+  }
+
+  /**
+   * Makes a stage ready to be shown, without holding up the pictures. If the
+   * graphics card has been replaced since, it is made ready for the new one.
+   */
+  load(stage: number): Promise<void> {
+    const busy = this.loading.get(stage);
+    if (busy) return busy;
+    const work = this.make(stage).finally(() => this.loading.delete(stage));
+    this.loading.set(stage, work);
+    return work;
+  }
+
+  private async make(stage: number) {
+    let scenery = this.sceneries[stage];
+    if (scenery && scenery.warmFor === this.renderer) return;
+    if (!scenery) {
+      const surveyed = await surveyLand(stages[stage].id);
+      scenery = await createScenery(stage, surveyed, this.surfaces, this.skins, this.air);
+      if (this.plain) this.dressPlainly(scenery.group);
+    }
+    // What is on show already gets ready by being drawn.
+    if (stage !== this.shown) await this.warm(scenery);
+    this.sceneries[stage] = scenery;
+  }
+
+  /** Has the graphics card take in a stage that is not shown yet, a little at a time. */
+  private async warm(scenery: Scenery) {
+    const { renderer } = this;
+    if (!renderer) return;
+    // Only what is seen gets ready, so for now that is all of it, and from everywhere.
+    const hidden: Object3D[] = [];
+    const culled: Object3D[] = [];
+    scenery.group.traverse((thing) => {
+      if (!thing.visible) hidden.push(thing);
+      if (thing.frustumCulled) culled.push(thing);
+      thing.visible = true;
+      thing.frustumCulled = false;
+    });
+    await renderer.compileAsync(scenery.group, this.camera, this.scene).catch(() => {});
+    for (const thing of hidden) thing.visible = false;
+    for (const thing of culled) thing.frustumCulled = true;
+    scenery.warmFor = renderer;
+  }
+
+  /** Changes to a stage at once. It has to be loaded. */
+  show(stage: number) {
+    const next = this.sceneries[stage];
+    if (!next || stage === this.shown) return;
+    const old = this.sceneries[this.shown];
+    this.shown = stage;
+    this.putUp(next);
+    old?.group.removeFromParent();
+    this.along = next.setting.start;
+    this.trails = [];
+    this.effects.clear();
+    // The first stage is where every flight begins, so it stays.
+    this.sceneries.forEach((scenery, index) => {
+      if (!scenery || !index || index === stage || index === stage + 1) return;
+      this.takeDown(scenery);
+      this.sceneries[index] = undefined;
+    });
+  }
+
+  private putUp({ setting: { look }, group, map }: Scenery) {
+    const { sun, sky } = this;
+    this.scene.add(group);
+    this.surfaces.seen.value = map;
+    this.air.wear(look);
+    this.toSun.set(...look.sun);
+    sun.color.setRGB(...look.sunlight);
+    sky.color.setRGB(...look.skylight);
+    sky.groundColor.setRGB(...look.bounce);
+  }
+
+  /** Gives back the memory of a stage. Its materials belong to all of them, but for those of the lava. */
+  private takeDown({ group, map }: Scenery) {
+    const shared = new Set<unknown>([this.surfaces.land, this.surfaces.water, this.surfaces.peaks, ...Object.values(this.skins)]);
+    for (const material of [...shared]) shared.add(plainOf(material as Material));
+    group.traverse((thing) => {
+      if (!(thing instanceof Mesh)) return;
+      thing.geometry.dispose();
+      if (!shared.has(thing.material)) thing.material.dispose();
+    });
+    map.dispose();
   }
 
   /** Draws what a processor can, for good, because nothing better is left to draw with. */
@@ -107,7 +269,14 @@ export class World {
     if (this.plain) return;
     this.plain = this.simple = true;
     this.sun.castShadow = false;
-    this.scene.traverse((thing) => {
+    this.dressPlainly(this.scene);
+    for (const scenery of this.sceneries) {
+      if (scenery) this.dressPlainly(scenery.group);
+    }
+  }
+
+  private dressPlainly(all: Object3D) {
+    all.traverse((thing) => {
       if (thing instanceof Mesh) thing.material = plainOf(thing.material);
     });
   }
@@ -118,6 +287,7 @@ export class World {
 
   /** Has the graphics card get everything ready, so that the first frames are not late. */
   async prepare(renderer: WebGPURenderer) {
+    this.renderer = renderer;
     this.pose(null);
     await renderer.compileAsync(this.scene, this.camera);
   }
@@ -192,6 +362,7 @@ export class World {
 
     const at = new Vector3();
     for (const event of events) {
+      if (!('x' in event)) continue;
       this.place(event.x, event.y, event.z, at);
       if (event.type === 'spark') this.effects.spark(at);
       if (event.type === 'kill') this.effects.explode(at, 40, event.kind === 'gunner' ? 1.4 : 1);
@@ -210,7 +381,7 @@ export class World {
       this.effects.trail(this.onJet(-1, 0.2, 5, at));
     }
     // Water kicked up by flying low.
-    if (flying && player.y < 13 && (this.splashIn -= dt) <= 0) {
+    if (flying && player.y < 13 && this.shown !== LAVA && (this.splashIn -= dt) <= 0) {
       this.splashIn = 0.035;
       const side = Math.random() < 0.5 ? -1 : 1;
       this.effects.splash(this.place(player.x + side * 3, 0.4, -9, at), side);
@@ -247,6 +418,7 @@ export class World {
     this.poseCamera();
     this.poseEnemies(game);
     this.poseValley();
+    this.poseCloud(game);
     this.drawEffects(game);
   }
 
@@ -295,16 +467,17 @@ export class World {
   }
 
   private poseValley() {
-    const { camera, sun, ground, plants, simple, plain } = this;
+    const { camera, sun, simple, plain, toSun } = this;
+    const { lengths, plants, peaks } = this.sceneries[this.shown]!;
     const first = Math.floor(-camera.position.z / LENGTH);
     for (let ahead = 0; ahead < LENGTHS; ahead++) {
       const place = first + ahead;
       const index = ((place % LENGTHS) + LENGTHS) % LENGTHS;
-      ground.lengths[index].group.position.z = -place * LENGTH;
-      ground.lengths[index].setFine(ahead < 2 && !simple);
+      lengths[index].group.position.z = -place * LENGTH;
+      lengths[index].setFine(ahead < 2 && !simple);
       plants[index].setFine(ahead < 2 && !simple, ahead > (simple ? 1 : 3), plain && ahead > 3);
     }
-    ground.peaks.position.set(camera.position.x, 0, camera.position.z);
+    peaks.position.set(camera.position.x, 0, camera.position.z);
 
     sun.shadow.intensity = simple ? 0 : 1;
     sun.shadow.autoUpdate = !simple;
@@ -312,7 +485,6 @@ export class World {
     // The shadows follow the jet in whole steps of the shadow map, so that their edges keep still.
     const ahead = this.place(0, 0, 135);
     const step = (SHADOW_REACH * 2) / SHADOW_SIZE;
-    const toSun = new Vector3(SUN.x, SUN.y, SUN.z);
     const right = new Vector3(0, 1, 0).cross(toSun).normalize();
     const up = toSun.clone().cross(right);
     const snapped = new Vector3()
@@ -323,10 +495,54 @@ export class World {
     sun.position.copy(snapped).addScaledVector(toSun, 450);
   }
 
+  /** Hides everything but the jet half way through a crossing, when the land changes. */
+  private poseCloud(game: Game | null) {
+    const crossing = game?.crossing ?? 0;
+    const { colour, thickness } = this.air.cloud;
+    thickness.value = 0.9 * Math.sin(Math.PI * crossing) ** 12;
+    if (!crossing) return;
+    // The stage on show is the old one up to half way, and then the new one.
+    const from = clamp(crossing < 0.5 ? this.shown : this.shown - 1, 0, stages.length - 1);
+    const to = Math.min(from + 1, stages.length - 1);
+    const [before, after] = [from, to].map((stage) => settings[stages[stage].id].look.crossing);
+    colour.value.set(...before).lerp(this.oldCloud.set(...after), smooth(0.2, 0.8, crossing));
+  }
+
+  /** Embers that rise past the jet over lava, and wisps of the cloud between two stages. */
+  private drawAir(crossing: number) {
+    const { effects, seconds, camera } = this;
+    const at = new Vector3();
+    const luck = (i: number) => Math.abs(Math.sin(i * 127.1) * 43758.5) % 1;
+    if (this.shown === LAVA && !(crossing > 0.3 && crossing < 0.7)) {
+      for (let i = 0; i < EMBERS; i++) {
+        const [a, b, c] = [luck(i + 1), luck(i + 71), luck(i + 151)];
+        const { across, up, ahead } = EMBER_SPACE;
+        const height = ((a * up + seconds * (3 + b * 5)) % up) / up;
+        const z = -((((this.along + c * ahead) % ahead) + ahead) % ahead) + ahead;
+        this.place((b * 2 - 1) * across + Math.sin(seconds * 1.7 + i) * 2, 1 + height * up, z - 15, at);
+        effects.glow(at, 0.2 + a * 0.22, EMBER, (1 - height) * (0.6 + 0.4 * Math.sin(seconds * 9 + i * 2)));
+      }
+    }
+    const inside = smooth(0.12, 0.4, crossing) * smooth(0.88, 0.6, crossing);
+    if (!inside) return;
+    const { x, y, z } = this.air.cloud.colour.value;
+    for (let i = 0; i < WISPS; i++) {
+      const [a, b, c] = [luck(i + 5), luck(i + 45), luck(i + 95)];
+      const near = (c + seconds * (0.7 + b * 0.5)) % 1;
+      const angle = a * Math.PI * 2;
+      const far = 12 + b * 26;
+      at.set(Math.cos(angle) * far, Math.sin(angle) * far * 0.6, -190 * (1 - near) - 6);
+      at.applyMatrix4(camera.matrixWorld);
+      const strength = 0.16 * inside * smooth(0, 0.3, near) * smooth(1, 0.8, near);
+      effects.glow(at, 9 + c * 12, [x, y, z], strength);
+    }
+  }
+
   private drawEffects(game: Game | null) {
     const { effects } = this;
     const [a, b] = [new Vector3(), new Vector3()];
     effects.begin();
+    this.drawAir(game?.crossing ?? 0);
 
     if (!this.hidden) {
       const [x, y, z] = ENGINE;
@@ -377,6 +593,7 @@ export class World {
   }
 
   draw(renderer: WebGPURenderer, game: Game | null) {
+    this.renderer = renderer;
     this.pose(game);
     renderer.render(this.scene, this.camera);
   }
