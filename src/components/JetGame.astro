@@ -188,18 +188,8 @@ const NARROW = '(max-width: 456px), (max-width: 972px) and (max-aspect-ratio: 91
     pointer-events: auto;
   }
 
-  /* Room for the stage readout on one line beside the widest score. */
-  @media (max-width: 22.5rem) {
-    .bar {
-      gap: 0.5rem;
-    }
-
-    .gauges {
-      font-size: 0.75rem;
-    }
-  }
-
   .score {
+    flex: none;
     min-width: 3.5em;
     font-size: 1.375rem;
     font-weight: 700;
@@ -226,6 +216,21 @@ const NARROW = '(max-width: 456px), (max-width: 972px) and (max-aspect-ratio: 91
   .hulls[data-left='1'] svg:nth-child(n + 2),
   .hulls[data-left='0'] svg {
     opacity: 0.2;
+  }
+
+  /* Room for the stage readout on one line beside the widest score. */
+  @media (max-width: 22.5rem) {
+    .bar {
+      gap: 0.5rem;
+    }
+
+    .gauges {
+      font-size: 0.75rem;
+    }
+
+    .score {
+      font-size: 1rem;
+    }
   }
 
   .leg {
