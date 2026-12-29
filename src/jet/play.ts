@@ -1,6 +1,7 @@
 import { advance, newGame, scoreOf, speedAt, type Game } from '../lib/jet';
 import { createRenderer, type Renderer } from './renderer';
 import { World } from './scene';
+import type { FirstSurvey } from './survey';
 
 type State = 'idle' | 'playing' | 'paused' | 'over';
 
@@ -48,7 +49,7 @@ const whenVisible = () =>
   });
 
 /** Runs the stage. Rejects when neither WebGPU nor WebGL 2 can be used here. */
-export async function openStage(stage: HTMLElement, onLost: () => void) {
+export async function openStage(stage: HTMLElement, surveyed: FirstSurvey, onLost: () => void) {
   const find = <T extends HTMLElement>(name: string) =>
     stage.querySelector<T>(`[data-jet-${name}]`)!;
   const canvas = find('canvas');
@@ -69,8 +70,8 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const numbers = new Intl.NumberFormat('en-US');
 
-  let renderer: Renderer = await createRenderer(canvas);
-  const world = await World.build();
+  const [opened, world] = await Promise.all([createRenderer(canvas), World.build(surveyed)]);
+  let renderer: Renderer = opened;
   let state: State = 'idle';
   let game: Game | null = null;
   let highest = 0;
@@ -81,6 +82,8 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   let resting = false;
   let recovering = false;
   let closed = false;
+  /** Drawing any sooner would hold the page up until every material is ready. */
+  let prepared = false;
   /** When the idle scene comes to rest. Set by its first frame. */
   let restAt: number | null = null;
   const losses: number[] = [];
@@ -125,10 +128,11 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   }
 
   const draw = () => {
-    if (!recovering && !closed) world.draw(renderer.three, game);
+    if (prepared && !recovering && !closed) world.draw(renderer.three, game);
   };
 
   const shouldRun = () =>
+    prepared &&
     !recovering &&
     !closed &&
     inView &&
@@ -394,6 +398,7 @@ export async function openStage(stage: HTMLElement, onLost: () => void) {
   if (renderer.software) world.makePlain();
   fit();
   await world.prepare(renderer.three);
+  prepared = true;
   draw();
   // The first picture can take a slow graphics card seconds. A game may start meanwhile.
   void renderer
