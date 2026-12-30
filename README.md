@@ -42,9 +42,11 @@ Both stay off the page until their value is set in `src/data/profile.ts`:
 
 After setting the key and publishing, send yourself one message from the page to check that it arrives.
 
-### The game
+### The games
 
-The fighter jet game at the top of the home page is made with [three.js](https://threejs.org). It is drawn with WebGPU, or with WebGL 2 in browsers without it, and stays hidden if neither works. Computers without a graphics card get the plainer world in `src/jet/plain.ts`. The rules are in `src/lib/jet.ts`. The valley, the jets and everything else you see are made by the code in `src/jet/`, with no model or sound files. The still picture that shows while it loads is taken by `npm run poster`; run that again after changing how the opening scene looks.
+A visitor picks one of two games at the top of the home page. The fighter jet game comes first. It is made with [three.js](https://threejs.org). It is drawn with WebGPU, or with WebGL 2 in browsers without it, and stays hidden if neither works. Computers without a graphics card get the plainer world in `src/jet/plain.ts`. The rules are in `src/lib/jet.ts`. The valley, the jets and everything else you see are made by the code in `src/jet/`, with no model or sound files. The still picture that shows while it loads is taken by `npm run poster`; run that again after changing how the opening scene looks.
+
+Beacon Isle is a free-roaming game on an island, and is loaded only once it is picked. The rules are in `src/lib/isle.ts`, and the island, the soldier and the creatures are made by the code in `src/isle/`. What the two games have in common is in `src/stage/`: full screen, pausing, the keys, keeping up with a slow graphics card, and getting over a lost one.
 
 Do not add a phone number or an email address anywhere in `src/` or `public/`.
 

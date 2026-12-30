@@ -1,0 +1,310 @@
+/* What the stages of the two games share. Each game's own gauges are styled beside them. */
+.stage {
+  display: none;
+  position: relative;
+  /* A phone on its side keeps room below for the name. */
+  height: clamp(min(15rem, 60svh), 48svh, 32rem);
+  overflow: hidden;
+  /* Close to the picture's colours, until that is here. */
+  background: linear-gradient(var(--until-seen));
+}
+
+html.flyable .stage {
+  display: block;
+}
+
+/* A still picture of the opening scene. The game's first frame fades in over it. */
+.stage .poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.stage .view {
+  position: relative;
+  height: 100%;
+  opacity: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.stage .view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The gauges show that the game has the keys. Without focus it pauses. */
+.stage .view:focus-visible {
+  outline: none;
+}
+
+.stage[data-ready] .view {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage .view {
+    transition: opacity 500ms ease-out;
+  }
+}
+
+/* Only a game in progress may keep a drag from scrolling the page. */
+.stage[data-state='playing'] .view {
+  touch-action: none;
+}
+
+.stage[data-state='playing'] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Lines up with the text column below. */
+.stage .layer {
+  display: none;
+  position: absolute;
+  inset-inline: 0;
+  max-width: 66rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 5vw, 3rem);
+}
+
+.stage .bar {
+  top: 0.75rem;
+  align-items: center;
+  gap: 1.25rem;
+  font-family: var(--font-score);
+  font-size: 0.875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.stage .bar button {
+  margin-left: auto;
+  font-family: var(--font-text);
+  font-size: 1rem;
+  pointer-events: auto;
+}
+
+.stage .score {
+  flex: none;
+  min-width: 3.5em;
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
+.stage .gauges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+}
+
+/* Room for the gauges beside the widest score. */
+@media (max-width: 22.5rem) {
+  .stage .bar {
+    gap: 0.5rem;
+  }
+
+  .stage .gauges {
+    font-size: 0.75rem;
+  }
+
+  .stage .score {
+    font-size: 1rem;
+  }
+}
+
+/* The narrowest screens, such as a folded phone. */
+@media (max-width: 17rem) {
+  .stage .bar {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+  }
+
+  .stage .score {
+    min-width: 2.5em;
+  }
+
+  .stage .bar .gauges {
+    font-size: 0.625rem;
+  }
+
+  .stage .bar button {
+    padding-inline: 0.625rem;
+  }
+}
+
+/* Above the middle of the stage, where the player is. */
+.stage .title {
+  position: absolute;
+  top: max(6rem, 20%);
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100% - 2.5rem);
+  font-family: var(--font-score);
+  font-size: 0.875rem;
+  text-align: center;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.stage .title .headline {
+  font-family: var(--font-text);
+}
+
+.stage .title .headline:empty {
+  display: none;
+}
+
+.stage[data-state='playing'][data-titled] .title {
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage .title {
+    transition:
+      opacity 400ms ease-out,
+      visibility 400ms;
+  }
+}
+
+/* How far along something is, as a thin line. */
+.stage .track {
+  display: block;
+  height: 2px;
+  margin-top: 2px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.stage .track span {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+/* The world behind these is bright in some places and dark in others. */
+.stage .score,
+.stage .gauges,
+.stage .title,
+.stage .ground p {
+  padding: 0.25rem 0.625rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--paper) 82%, transparent);
+}
+
+.stage .quiet {
+  background: color-mix(in srgb, var(--paper) 82%, transparent);
+  color: var(--ink);
+}
+
+.stage .ground {
+  bottom: 0.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.stage .touch {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .stage .keys {
+    display: none;
+  }
+
+  .stage .touch {
+    display: block;
+  }
+}
+
+.stage .panel {
+  inset-block: 0;
+  max-width: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  text-align: center;
+}
+
+.stage .headline {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.stage .actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.stage[data-state='idle'] .ground,
+.stage[data-state='playing'] .bar,
+.stage[data-state='paused'] .paused,
+.stage[data-state='over'] .over {
+  display: flex;
+}
+
+/* During a game the stage takes the whole window, and the screen where the browser allows. */
+html.flyable .stage[data-full] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+html:has(.stage[data-full]) {
+  overflow: hidden;
+}
+
+.stage[data-full] .layer {
+  max-width: none;
+}
+
+.stage[data-full] .bar {
+  top: max(0.75rem, env(safe-area-inset-top));
+}
+
+/* Larger gauges and words for a larger picture. */
+@media (min-width: 60rem) and (min-height: 36rem) {
+  .stage[data-full] .bar,
+  .stage[data-full] .title,
+  .stage[data-full] .panel > * {
+    zoom: 1.35;
+  }
+}
+
+.stage[data-state='gone'] {
+  height: auto;
+  padding: 1rem clamp(1.25rem, 5vw, 3rem);
+  background: none;
+}
+
+.stage[data-state='gone'] .poster,
+.stage[data-state='gone'] .view {
+  display: none;
+}
+
+@media print {
+  html.flyable .stage {
+    display: none;
+  }
+}

@@ -33,7 +33,9 @@ describe('private details', () => {
     ['an email address', /[\w.+-]+@[\w-]+\.\w+/],
     ['a phone number', /\(?\b\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b/],
   ])('no file under src/ contains %s', (_label, pattern) => {
-    const offenders = filesUnder(src).filter((file) => pattern.test(readFileSync(file, 'utf8')));
+    // A picture's bytes can look like anything.
+    const texts = filesUnder(src).filter((file) => !file.endsWith('.avif'));
+    const offenders = texts.filter((file) => pattern.test(readFileSync(file, 'utf8')));
     expect(offenders).toEqual([]);
   });
 });
