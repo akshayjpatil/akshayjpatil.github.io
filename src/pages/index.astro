@@ -1,8 +1,8 @@
 ---
 import scoreFont from '@fontsource-variable/martian-mono/files/martian-mono-latin-standard-normal.woff2?url';
 import ContactForm from '../components/ContactForm.astro';
+import GamePicker from '../components/GamePicker.astro';
 import Icon from '../components/Icon.astro';
-import JetGame from '../components/JetGame.astro';
 import ProjectPicture from '../components/ProjectPicture.astro';
 import saved from '../data/contributions.json';
 import { articles, profile, projects } from '../data/profile';
@@ -16,7 +16,7 @@ const contributions = await loadContributions(saved, { token: process.env.GITHUB
 
 <Base title={profile.name} description={description}>
   <link slot="head" rel="preload" href={scoreFont} as="font" type="font/woff2" crossorigin />
-  <JetGame />
+  <GamePicker />
   <main>
     <div class="page">
       <header>

@@ -22,12 +22,12 @@ const GLOW_SCALE = 0.35;
 export type Post = Awaited<ReturnType<typeof createPost>>;
 
 /** Gets everything ready before it is first used, so that no frame is late. */
-export async function createPost(renderer: WebGPURenderer, scene: Scene, camera: Camera) {
+export async function createPost(renderer: WebGPURenderer, scene: Scene, camera: Camera, look = LOOK) {
   const picture = pass(scene, camera);
   const colour = picture.getTextureNode();
   const glow = bloom(colour);
-  glow.strength = LOOK.glow;
-  glow.threshold = LOOK.glowFrom;
+  glow.strength = look.glow;
+  glow.threshold = look.glowFrom;
   glow.radius.value = 0.45;
   glow.setResolutionScale(GLOW_SCALE);
 
@@ -36,10 +36,10 @@ export async function createPost(renderer: WebGPURenderer, scene: Scene, camera:
   pipeline.outputColorTransform = false;
   const seen = renderOutput(colour.add(glow)).rgb.clamp(0, 1).toVar();
   const curved = seen.mul(seen).mul(float(3).sub(seen.mul(2)));
-  const deeper = mix(seen, curved, LOOK.contrast).toVar();
-  const richer = mix(vec3(luminance(deeper)), deeper, LOOK.colour);
+  const deeper = mix(seen, curved, look.contrast).toVar();
+  const richer = mix(vec3(luminance(deeper)), deeper, look.colour);
   const corner = smoothstep(0.35, 0.95, uv().sub(0.5).length().mul(1.4));
-  pipeline.outputNode = vec4(richer.mul(corner.mul(LOOK.corners).oneMinus()), 1);
+  pipeline.outputNode = vec4(richer.mul(corner.mul(look.corners).oneMinus()), 1);
 
   const prepare = () => picture.compileAsync(renderer);
   await prepare();
