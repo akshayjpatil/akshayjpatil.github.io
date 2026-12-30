@@ -135,8 +135,10 @@ test('the Quit button ends the game', async ({ page }) => {
 });
 
 test('buttons work in browsers that take focus away when one is pressed', async ({ page }) => {
-  // As Safari does.
+  // As Safari does. Focus can reach the rest of the page only while the game has
+  // the window and not the screen, so the screen is not on offer here.
   await page.addInitScript(() => {
+    Object.assign(Element.prototype, { requestFullscreen: undefined });
     addEventListener('mousedown', (event) => {
       const pressed = (event.target as Element).closest('button');
       if (pressed && !event.defaultPrevented) (document.activeElement as HTMLElement).blur();
