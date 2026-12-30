@@ -691,6 +691,7 @@ export function createEffects(air: Air, heightAt: (x: number, z: number) => numb
     if (moteIn < 0 && dt > 0) {
       moteIn = 0.16;
       // Pollen hangs in the light and goes with the wind.
+      const breeze = air.windAt(focus.x, focus.z);
       if (calm)
         bit(
           { x: focus.x + any(9), y: focus.y + 0.3 + Math.random() * 2.6, z: focus.z + any(9) },
@@ -701,27 +702,10 @@ export function createEffects(air: Air, heightAt: (x: number, z: number) => numb
             size: 0.02 + Math.random() * 0.014,
             life: AMBIENT,
             drag: 0,
-            vx: 0.45,
+            vx: breeze.x * 1.6 + any(0.2),
             vy: 0.06 + any(0.1),
-            vz: 0.36,
+            vz: breeze.z * 1.6 + any(0.2),
             long: 0,
-          },
-        );
-      if (calm && Math.random() < 0.07)
-        bit(
-          { x: focus.x + any(8) - 3, y: focus.y + 2.5 + Math.random() * 2, z: focus.z + any(8) - 3 },
-          {
-            kind: CARD.petal,
-            colour: oneOf([[0.75, 0.62, 0.6], LEAF]),
-            cover: 1,
-            size: 0.05,
-            life: AMBIENT,
-            drag: 0.2,
-            weight: 0.012,
-            spin: 2.5,
-            vx: 0.9,
-            vy: -0.25,
-            vz: 0.75,
           },
         );
     }

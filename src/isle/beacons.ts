@@ -236,10 +236,12 @@ function flames(air: Air, states: States, fires: readonly Flame[]) {
   const toEye = normalize(cameraPosition.xz.sub(foot.xz));
   const { x, y } = positionGeometry;
   const size = foot.w.mul(smoothstep(0.02, 0.7, lit));
+  // Flames lean over with the wind, their tips the most.
+  const lean = air.wind(foot.xz).xy.mul(y.mul(y).mul(size).mul(1.1));
   material.positionNode = vec3(
-    foot.x.add(toEye.y.mul(x).mul(size)),
+    foot.x.add(lean.x).add(toEye.y.mul(x).mul(size)),
     foot.y.add(y.mul(size).mul(2.9)),
-    foot.z.sub(toEye.x.mul(x).mul(size)),
+    foot.z.add(lean.y).sub(toEye.x.mul(x).mul(size)),
   );
   const place = varying(vec2(x, y));
   const seed = varying(foot.x.mul(0.31).add(foot.z.mul(0.17)));

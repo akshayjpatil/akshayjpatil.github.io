@@ -18,6 +18,7 @@ import {
 import {
   cameraPosition,
   cameraProjectionMatrix,
+  cos,
   dot,
   exp,
   Fn,
@@ -29,6 +30,7 @@ import {
   positionLocal,
   positionWorld,
   pow,
+  sin,
   smoothstep,
   texture,
   uniform,
@@ -39,6 +41,7 @@ import {
 } from 'three/tsl';
 import { NOISE_SIZE, type Patterns } from '../jet/patterns';
 import { setPlain } from '../jet/plain';
+import { EDDY, GUST, GUST_SPEED, HEADING, LULL, windOf } from './wind';
 
 /** A colour as it is written in a paint box, for use in a material. */
 export const paintOf = (hex: number) => {
@@ -84,11 +87,14 @@ export function createAir(data: Patterns) {
     peaks: colour(0x5f93c4),
   };
   const sunFlat = normalize(sun.xz);
+  /** The way that the wind blows, and across it. */
+  const ahead = vec2(HEADING.x, HEADING.z);
+  const across = vec2(-HEADING.z, HEADING.x);
 
   /** The colour of the air along a ray, which far things fade into. */
   const haze = Fn(([ray]: [Node<'vec3'>]) => {
-    const across = normalize(ray.xz.add(vec2(1e-5, 0)));
-    const toward = max(dot(across, sunFlat), 0);
+    const level = normalize(ray.xz.add(vec2(1e-5, 0)));
+    const toward = max(dot(level, sunFlat), 0);
     const near = max(dot(ray, sun), 0);
     return mix(look.hazeAway, look.hazeSun, pow(toward, 3)).add(look.glow.mul(pow(near, 14).mul(0.25)));
   });
@@ -103,7 +109,7 @@ export function createAir(data: Patterns) {
 
     // Heaped clouds with few, broad tones, as if laid on with a flat brush.
     const plane = ray.xz.div(up.add(0.16)).toVar();
-    const at = plane.mul(0.085).add(vec2(clock.mul(0.0012), clock.mul(0.0005))).add(vec2(0.31, 0.12)).toVar();
+    const at = plane.mul(0.085).sub(ahead.mul(clock.mul(0.0014))).add(vec2(0.31, 0.12)).toVar();
     const heap = (place: Node<'vec2'>) =>
       patterns.sample(place).r.mul(0.7).add(patterns.sample(place.mul(2.7)).g.mul(0.22)).add(patterns.sample(place.mul(7.3)).g.mul(0.08));
     const here = heap(at).toVar();
@@ -144,11 +150,29 @@ export function createAir(data: Patterns) {
     return vec4(output.rgb.mul(clear).add(haze(ray).mul(clear.oneMinus())), output.a);
   })();
 
-  /** How the wind leans on a place, from about -0.3 to 1: long gusts that travel, and a flutter in them. */
+  /** Which way the wind pushes at a place, and how strongly: the same as `windAt` says, for the graphics card. */
   const wind = Fn(([place]: [Node<'vec2'>]) => {
-    const gust = patterns.sample(place.mul(0.0085).sub(vec2(clock.mul(0.021), clock.mul(0.013)))).r;
-    const flutter = patterns.sample(place.mul(0.06).sub(vec2(clock.mul(0.09), clock.mul(0.04)))).g;
-    return smoothstep(0.32, 0.72, gust).add(flutter.sub(0.5).mul(0.6));
+    const at = vec2(dot(place, ahead).sub(clock.mul(GUST_SPEED)), dot(place, across)).toVar();
+    const front = patterns.sample(at.div(vec2(GUST.long, GUST.wide))).r.mul(0.68)
+      .add(patterns.sample(at.div(GUST.small)).r.mul(0.32));
+    const strength = smoothstep(0.38, 0.66, front).mul(1 - LULL).add(LULL).toVar();
+    const turn = patterns.sample(at.div(EDDY.size)).g.sub(0.5).mul(EDDY.turn).toVar();
+    return vec3(ahead.mul(cos(turn)).add(across.mul(sin(turn))).mul(strength), strength);
+  });
+
+  /** How much of the sun gets past the clouds, whose shadows cross the island with the wind. */
+  const sunshine = Fn(([place]: [Node<'vec2'>]) => {
+    const at = place.sub(ahead.mul(clock.mul(5.5)));
+    const cloud = patterns.sample(at.div(620).add(vec2(0.07, 0.36))).r;
+    return smoothstep(0.52, 0.61, cloud).mul(0.62).oneMinus();
+  });
+
+  /** What still or moving water gives back along a ray that goes up from it: the sky, with the clouds as soft patches. */
+  const mirror = Fn(([ray]: [Node<'vec3'>]) => {
+    const up = max(ray.y, 0.01).toVar();
+    const clear = mix(mix(haze(ray), look.upper, smoothstep(0.02, 0.35, up)), look.zenith, smoothstep(0.25, 0.95, up));
+    const cloud = patterns.sample(ray.xz.div(up.add(0.16)).mul(0.085).sub(ahead.mul(clock.mul(0.0014))).add(vec2(0.31, 0.12))).r;
+    return mix(clear, look.cloudShade.mul(1.12), smoothstep(0.53, 0.64, cloud).mul(smoothstep(0.02, 0.2, up)).mul(0.75));
   });
 
   /** The light in the shade, for a surface that faces `normal`. */
@@ -173,7 +197,11 @@ export function createAir(data: Patterns) {
   // After the land, so that only the sky that shows is worked out.
   dome.renderOrder = 10;
 
-  return { clock, patterns, sun, look, haze, fog, clearness, wind, shade, dome };
+  const breezeAt = windOf(data);
+  /** The wind at a place now. */
+  const windAt = (x: number, z: number) => breezeAt(x, z, clock.value);
+
+  return { clock, patterns, sun, look, haze, mirror, fog, clearness, wind, windAt, breezeAt, sunshine, shade, dome };
 }
 
 export type Air = ReturnType<typeof createAir>;

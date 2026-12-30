@@ -22,6 +22,7 @@ import {
   max,
   mix,
   normalGeometry,
+  normalize,
   positionGeometry,
   positionWorld,
   select,
@@ -31,11 +32,13 @@ import {
   texture,
   uniform,
   varying,
+  varyingProperty,
   vec2,
   vec3,
   vec4,
 } from 'three/tsl';
 import { paintOf, type Air } from './air';
+import { nearby } from './detail';
 import { createGrass } from './grass';
 import { groundColour, type createGround } from './ground';
 import type { Land, Prop } from './land';
@@ -43,6 +46,7 @@ import { cellOf, drawLeaves, type Spray } from './leaves';
 import type { Painter } from './paint';
 import { isGreat } from './ruins';
 import { GROWN, type Species } from './trees';
+import type { Tread } from './tread';
 
 interface Coat {
   spray: Spray;
@@ -54,7 +58,8 @@ interface Coat {
   /** How many have, from 0 to 1. */
   turned: number;
   wood: number;
-  /** Metres that the top moves in a strong wind. */
+  /** One over how high the top is, and metres that it leans in a strong wind. */
+  high: number;
   sways: number;
 }
 
@@ -65,6 +70,7 @@ const IVY: Coat = {
   autumn: [0x1f5638, 0x6f9c3a],
   turned: 0,
   wood: 0x6d5442,
+  high: 1,
   sways: 0,
 };
 
@@ -76,7 +82,8 @@ const COATS: Record<Species, Coat> = {
     autumn: [0x9a5a1e, 0xe0a336],
     turned: 0.05,
     wood: 0x6d5442,
-    sways: 0.16,
+    high: 1 / 9,
+    sways: 0.3,
   },
   birch: {
     spray: 'small',
@@ -85,7 +92,8 @@ const COATS: Record<Species, Coat> = {
     autumn: [0xb0701e, 0xf0be42],
     turned: 0.13,
     wood: 0xe6e0d2,
-    sways: 0.34,
+    high: 1 / 9,
+    sways: 0.62,
   },
   pine: {
     spray: 'needles',
@@ -94,7 +102,8 @@ const COATS: Record<Species, Coat> = {
     autumn: [0x123f38, 0x3f7c4a],
     turned: 0,
     wood: 0x5f463a,
-    sways: 0.2,
+    high: 1 / 13,
+    sways: 0.42,
   },
   bush: {
     spray: 'small',
@@ -103,6 +112,7 @@ const COATS: Record<Species, Coat> = {
     autumn: [0x8f5524, 0xd98f3a],
     turned: 0.06,
     wood: 0x6d5442,
+    high: 1 / 2,
     sways: 0.05,
   },
   arch: IVY,
@@ -136,19 +146,32 @@ function plantMaterial(
   const isWood = step(0.75, tone.y);
   const isCard = step(tone.y, 0.25);
 
+  /** How a leaf glints as it turns over in the wind. */
+  const flash = varyingProperty('float', 'leafFlash');
+
   const place = Fn(() => {
     const point = turned(positionGeometry).mul(spot.w).toVar();
     const { clock } = air;
-    const phase = clock.mul(1.15).add(spot.x.mul(0.13)).add(spot.z.mul(0.09)).toVar();
-    const high = point.y.mul(0.1);
-    const push = sin(phase).mul(0.45).add(
-      sin(phase.mul(2.3).add(1)).mul(0.2)
-    ).add(0.35).mul(high.mul(high)).mul(coat.sways * 1.6);
-    point.addAssign(vec3(push, 0, push.mul(0.6)));
-    // Each spray also trembles by itself.
-    const tremble = clock.mul(2.6).add(dot(positionGeometry, vec3(3.1, 2.3, 2.7)));
-    point.y.addAssign(sin(tremble).mul(0.05).mul(isCard).mul(spot.w));
-    const rock = sin(tremble.mul(0.7)).mul(0.08);
+    const wind = air.wind(spot.xz).toVar();
+    const { z: gusty } = wind;
+    // The trunk leans with the gust and rocks about that, more the higher up, as a mast does.
+    const own = kind.z.mul(30);
+    const phase = clock.mul(kind.z.mul(0.5).add(1.5)).add(own).toVar();
+    const high = point.y.mul(coat.high).toVar();
+    const rocks = sin(phase).mul(0.3).add(sin(phase.mul(2.7).add(1)).mul(0.1)).add(gusty);
+    const push = high.mul(high).mul(rocks).mul(coat.sways);
+    point.addAssign(vec3(wind.x, 0, wind.y).mul(push));
+    // Each bough swings a little later than the last, the more the further out it is.
+    const out = positionGeometry.xz.length().toVar();
+    const bough = sin(phase.mul(1.7).sub(out.mul(0.8)).add(dot(positionGeometry, vec3(0.9, 0.5, 0.7))));
+    const swing = bough.mul(out).mul(gusty).mul(isWood.mul(-0.75).add(1)).mul(0.035);
+    point.addAssign(vec3(wind.x, 1.2, wind.y).mul(swing).mul(spot.w));
+    // Each spray also flutters by itself, hardly at all in a lull.
+    const tremble = clock.mul(6.5).add(dot(positionGeometry, vec3(3.1, 2.3, 2.7)).mul(2)).toVar();
+    const flutters = gusty.mul(gusty).add(0.08).toVar();
+    point.addAssign(normalize(vec3(wind.x, 0.7, wind.y)).mul(sin(tremble)).mul(flutters).mul(0.07).mul(isCard).mul(spot.w));
+    const rock = sin(tremble.mul(0.7).add(own)).mul(flutters).mul(0.22);
+    flash.assign(sin(tremble.mul(0.8).add(2)).mul(flutters));
     const card = vec2(leaf.x.sub(leaf.y.mul(rock)), leaf.y.add(leaf.x.mul(rock))).mul(isCard).mul(spot.w);
     return point.add(spot.xyz).add(cameraWorldMatrix.mul(vec4(card, 0, 0)).xyz);
   });
@@ -158,7 +181,7 @@ function plantMaterial(
   const normal = varying(turned(normalGeometry));
   const seen = varying(vec3(tone.x, tone.y, kind.z));
   const paintedLeaf = Fn(() => {
-    const light = seen.x.add(picture.g.sub(0.78).mul(0.75)).add(normal.y.mul(0.16));
+    const light = seen.x.add(picture.g.sub(0.78).mul(0.75)).add(normal.y.mul(0.16)).add(flash.mul(0.16));
     const pair = ([a, b]: readonly [number, number]) => mix(paintOf(a), paintOf(b), seen.z.mul(7).fract());
     const lit = smoothstep(0.12, 0.95, light);
     const summer = mix(pair(coat.deep), pair(coat.sunny), lit).mul(smoothstep(-0.1, 0.12, seen.x).mul(0.45).add(0.55));
@@ -184,14 +207,18 @@ function plantMaterial(
   const outside = select(frontFacing, 1, max(isWood, isCard));
   const cutout = whole.mul(outside).mul(mix(seenLeaf, smoothstep(3.6, 6, beyondEye), isWood));
   const position = place();
+  // Bark is ridged.
+  const ridges = air.patterns.sample(vec2(leaf.z.mul(2.2), leaf.w.mul(0.12))).ba.sub(0.5);
+  const bark = vec3(normal.z, 0, normal.x.negate()).mul(ridges.x.mul(2.4)).add(vec3(0, ridges.y.mul(0.5), 0));
   const material = paint({
+    relief: bark.mul(isWood).mul(nearby(40)),
     colour: mix(paintedLeaf, paintedWood, isWood),
     position,
     normal,
     cutout,
     hollow: mix(1.4, 1.6, smoothstep(0.1, 0.8, seen.x)),
     soft: 0.34,
-    through: 0.42,
+    through: 0.5,
     rim: 0.22,
     side: DoubleSide,
   });
@@ -244,9 +271,9 @@ class Grove {
   }
 }
 
-export function createFlora(land: Land, ground: ReturnType<typeof createGround>, air: Air, paint: Painter) {
+export function createFlora(land: Land, ground: ReturnType<typeof createGround>, air: Air, paint: Painter, tread: Tread) {
   const group = new Group();
-  const grass = createGrass(land, ground, groundColour, air, paint);
+  const grass = createGrass(land, ground, groundColour, air, paint, tread);
   group.add(...grass.meshes);
 
   const leaves = drawLeaves();
