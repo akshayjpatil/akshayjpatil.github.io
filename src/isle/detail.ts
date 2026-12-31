@@ -19,7 +19,12 @@ export function reliefOf(air: Air, normal: Node<'vec3'>, place: Node<'vec3'>, me
   const steep = smoothstep(0.86, 0.6, normal.y.abs());
   const side = normalize(vec3(normal.z, 0, normal.x.negate()).add(vec3(1e-4, 0, 0)));
   const lying = bumps(air, at.xz);
-  const upright = (along: Node<'float'>) => air.patterns.sample(vec2(along, at.y).mul(1.8)).ba.sub(0.5).mul(1.35);
+  // Rock breaks in ledges: broad, wider than they are high, and with a little of the small bumps on top.
+  const upright = (along: Node<'float'>) => {
+    const face = vec2(along.mul(0.55), at.y);
+    const ledges = air.patterns.sample(face).ba.sub(0.5);
+    return ledges.add(air.patterns.sample(face.mul(2.9)).ba.sub(0.5).mul(0.35).mul(nearby(30)));
+  };
   const standing = mix(upright(at.x), upright(at.z), smoothstep(0.35, 0.65, normal.x.mul(normal.x).div(normal.xz.dot(normal.xz).add(1e-4))));
   return vec3(lying.x, 0, lying.y).mul(steep.oneMinus()).add(side.mul(standing.x).add(vec3(0, standing.y, 0)).mul(steep));
 }
