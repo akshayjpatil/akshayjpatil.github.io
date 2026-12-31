@@ -12,9 +12,9 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   Vector2,
-  Vector3,
   type Node,
   type Texture,
+  type Vector3,
 } from 'three/webgpu';
 import {
   attribute,
@@ -32,7 +32,6 @@ import {
   select,
   sin,
   smoothstep,
-  sqrt,
   step,
   texture,
   uniform,
@@ -46,6 +45,8 @@ import { BEACON_RING, SUMMIT_RING } from '../lib/isle';
 import { paintOf, type Air } from './air';
 import type { Land } from './land';
 import type { Painter } from './paint';
+import type { Tread } from './tread';
+import { HEADING } from './wind';
 
 /** The ground as pictures, seen from above. */
 export interface Maps {
@@ -73,12 +74,14 @@ interface Ring {
   grows: number;
   /** Where the middle is: 0 at the soldier, 1 at what the camera looks at. */
   ahead: number;
+  /** Whether it shows every step and blast, or only where the soldier stands. */
+  trodden: boolean;
 }
 
 const RINGS: readonly Ring[] = [
-  { across: 46, blades: 46000, rows: [0, 0.4, 0.75], wide: 0.02, grows: 0.0011, ahead: 0.45 },
-  { across: 88, blades: 34000, rows: [0, 0.45, 0.78], wide: 0.026, grows: 0.0014, ahead: 1 },
-  { across: 196, blades: 36000, rows: [0, 0.55], wide: 0.05, grows: 0.0024, ahead: 1.4 },
+  { across: 46, blades: 46000, rows: [0, 0.36, 0.72], wide: 0.02, grows: 0.0011, ahead: 0.45, trodden: true },
+  { across: 88, blades: 34000, rows: [0, 0.45, 0.78], wide: 0.026, grows: 0.0014, ahead: 1, trodden: false },
+  { across: 196, blades: 36000, rows: [0, 0.55], wide: 0.05, grows: 0.0024, ahead: 1.4, trodden: false },
 ];
 const FLOWERS = 9000;
 /** Nothing grows on the paving round a beacon, nor on the larger ring at the summit. */
@@ -158,8 +161,7 @@ function flowerShape(count: number) {
 const nothing = new MeshBasicNodeMaterial();
 nothing.visible = false;
 
-export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, air: Air, paint: Painter) {
-  const soldier = uniform(new Vector3());
+export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, air: Air, paint: Painter, tread: Tread) {
   /** Fewer blades are drawn wider, so that the field stays full. */
   const fuller = uniform(1);
   const seat = attribute<'vec4'>('seat', 'vec4');
@@ -169,10 +171,9 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
   const clearings = [
     ...land.beacons.map((spot) => ({ ...spot, clear: RING_CLEAR })), { ...land.summit, clear: SUMMIT_CLEAR },
   ];
-  const windward = normalize(vec2(0.85, 0.52));
 
   /** Everything that a plant in the patch needs to know about where it stands. */
-  const standing = (across: number, centre: Node<'vec2'>) => {
+  const standing = (across: number, centre: Node<'vec2'>, trodden: boolean) => {
     const place = seat.xy.add(centre.div(across).sub(seat.xy).add(0.5).floor()).mul(across).toVar();
     const at = place.div(land.size).add(0.5).toVar();
     const height = heights.sample(at).r.toVar();
@@ -191,22 +192,21 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
     for (const { x, z, clear } of clearings) {
       grows = grows.mul(smoothstep(clear - 0.4, clear + 0.6, place.sub(vec2(x, z)).length().sub(seat.z.mul(0.5))));
     }
-    /** How it is pushed over by the soldier's legs, and which way. */
-    const beside = place.sub(soldier.xz).toVar();
-    const pressed = smoothstep(0.25, 1.15, beside.length()).oneMinus().mul(
-      step(height.sub(soldier.y).abs(), 1)
-    ).toVar();
-    const aside = beside.div(beside.length().add(0.05)).mul(pressed);
+    /** Which way legs and blasts push it over, and how far. */
+    const aside = tread.aside(place, trodden).toVar();
+    const pressed = min(aside.length(), 1).toVar();
     return { place, height, up, covered, grows: grows.toVar(), pressed, aside, wind: air.wind(place).toVar() };
   };
 
-  const bladeMaterial = ({ across, wide, grows: wider }: Ring, centre: Node<'vec2'>) => {
+  const bladeMaterial = ({ across, wide, grows: wider, trodden }: Ring, centre: Node<'vec2'>) => {
     const tint = varyingProperty('vec3', 'grassTint');
     const facing = varyingProperty('vec3', 'grassFacing');
     const open = varyingProperty('float', 'grassOpen');
+    /** Across the blade and up it, and how near it is. */
+    const spot = varyingProperty('vec3', 'grassSpot');
 
     const position = Fn(() => {
-      const { place, height, up, covered, grows, pressed, aside, wind } = standing(across, centre);
+      const { place, height, up, covered, grows, pressed, aside, wind } = standing(across, centre, trodden);
       const [side, along] = [positionGeometry.x, positionGeometry.y];
       const luck = seat.z;
 
@@ -216,18 +216,29 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
       const tall = smoothstep(0.54, 0.66, drift.r.add(tuft.g.sub(0.5).mul(0.16))).toVar();
       const seeded = step(seat.w, tall.mul(0.55)).toVar();
       const short = smoothstep(0.3, 0.7, tuft.g).mul(0.26).add(luck.mul(0.16)).add(0.25);
-      const long = mix(short, luck.mul(0.35).add(0.62), tall).mul(grows).mul(pressed.mul(0.45).oneMinus()).toVar();
+      const long = mix(short, luck.mul(0.35).add(0.62), tall).mul(grows).mul(pressed.mul(0.3).oneMinus()).toVar();
 
       // Blades of a tuft lean together, each a little its own way, and the wind bends the tall ones most.
       const turn = tuft.r.mul(17).add(luck.mul(2.6)).toVar();
       const own = vec2(cos(turn), sin(turn));
+      // Long blades are slacker. Rolling waves run downwind through them, and each one quivers at its own pace.
+      const slack = long.mul(0.9).add(0.35).toVar();
+      const gusty = wind.z;
+      const beat = air.clock.mul(luck.mul(2.6).add(5.2).div(slack)).add(seat.w.mul(40));
+      const roll = sin(dot(place, vec2(HEADING.x, HEADING.z)).mul(1.05).sub(air.clock.mul(5.6)).add(tuft.r.mul(5)));
+      const quiver = sin(beat.sub(along.mul(1.6))).mul(0.13).mul(gusty.mul(gusty)).add(roll.mul(0.24).mul(gusty.mul(gusty)));
       const lean = own
         .mul(seat.w.mul(0.45).add(0.12))
-        .add(windward.mul(wind.mul(0.62)))
-        .add(aside.mul(1.9))
+        .add(wind.xy.mul(slack.mul(1.05)))
+        .add(wind.xy.mul(quiver.mul(slack).div(max(gusty, 0.1))))
+        .add(own.yx.mul(sin(beat.mul(0.73)).mul(0.07).mul(gusty)))
+        .add(aside.mul(1.7))
         .toVar();
-      const bend = along.mul(along);
-      const flat = min(dot(lean, lean).mul(0.36), 0.8).mul(along);
+      // It bends along an arc and keeps its length.
+      const pull = max(lean.length(), 0.02).toVar();
+      const arc = min(pull.mul(1.15), 1.75).toVar();
+      const swept = cos(arc.mul(along)).oneMinus().div(arc);
+      const stands = sin(arc.mul(along)).div(arc);
 
       const toEye = cameraPosition.xz.sub(place).toVar();
       const away = toEye.length().toVar();
@@ -237,33 +248,39 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
       const head = smoothstep(0.5, 0.78, along).mul(along.oneMinus().mul(4.5)).add(0.3);
       const half = mix(taper, head, seeded).mul(away.mul(wider).add(wide)).mul(fuller).mul(grows)
         .mul(luck.mul(0.5).add(0.75));
-      const over = lean.mul(bend).mul(long).add(across2.mul(side).mul(half));
+      const over = lean.div(pull).mul(swept).mul(long).add(across2.mul(side).mul(half));
 
       // Roots are the colour of the ground, and tips are lighter and warmer, more so where a gust turns them over.
       const root = groundColour(air, covered, place, height, up.y).toVar();
       const patch = smoothstep(0.38, 0.64, drift.g);
       const fresh = mix(paintOf(0x4f9434), paintOf(0x93ad3a), patch);
       const tip = mix(fresh, paintOf(0xcfb068), tall.mul(0.3).add(seeded.mul(0.5)));
-      const gust = smoothstep(0.25, 1, wind);
+      const gust = smoothstep(0.35, 1, gusty).mul(roll.mul(0.25).add(0.8));
       const rise = pow(along, 1.25).toVar();
       const lit = mix(root, tip.mul(luck.mul(0.24).add(0.86)), rise.mul(0.62));
       tint.assign(lit.mul(gust.mul(rise).mul(0.55).add(0.9)));
       facing.assign(
-        up.add(vec3(lean.x, 0, lean.y).mul(rise.mul(0.3))).add(vec3(across2.x, 0, across2.y).mul(side.mul(0.16)))
+        up.add(vec3(lean.x, 0, lean.y).mul(rise.mul(0.42))).add(vec3(across2.x, 0, across2.y).mul(side.mul(0.16)))
       );
       const nearby = smoothstep(50, 8, away);
+      spot.assign(vec3(side, along, smoothstep(22, 5, away)));
       open.assign(mix(float(1), mix(tall.mul(-0.1).add(0.42), 1, smoothstep(0, 0.7, along)), nearby));
 
       const point = vec3(
-        place.x.add(over.x), height.add(along.mul(long).mul(sqrt(flat.oneMinus()))).sub(0.03), place.y.add(over.y),
+        place.x.add(over.x), height.add(stands.mul(long)).sub(0.03), place.y.add(over.y),
       );
       // One that does not grow has no size, so none of its corners may be apart.
       return select(grows.lessThan(0.05), vec3(place.x, height.sub(2), place.y), point);
     })();
 
-    const material = paint(
-      { colour: tint, position, normal: facing, hollow: open, side: DoubleSide, through: 0.5, rim: 0, soft: 0.3 }
-    );
+    // From nearby a blade has a pale rib and fine, long furrows, and is dry at some tips.
+    const rib = smoothstep(0.24, 0.05, spot.x.abs()).mul(0.2);
+    const furrows = sin(spot.x.mul(17)).mul(0.07);
+    const dry = vec3(0.16, 0.06, -0.06).mul(smoothstep(0.72, 1, spot.y));
+    const detail = vec3(rib.add(furrows)).add(dry).mul(spot.z).add(1);
+    const material = paint({
+      colour: tint, detail, position, normal: facing, hollow: open, side: DoubleSide, through: 0.62, rim: 0, soft: 0.3, gloss: 0.05,
+    });
     setPlain(material, nothing);
     return material;
   };
@@ -272,14 +289,15 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
     const tint = varyingProperty('vec3', 'flowerTint');
     const corner = attribute<'vec4'>('position', 'vec4');
     const position = Fn(() => {
-      const { place, height, grows, pressed, aside, wind } = standing(across, centre);
+      const { place, height, grows, pressed, aside, wind } = standing(across, centre, true);
       // Each kind keeps to its own drifts, thick in the middle and thin at the edge.
       const drift = noiseAt(place.mul(0.031).add(0.61)).toVar();
       const kind = noiseAt(place.mul(0.0082).add(0.13)).g;
       const here = smoothstep(0.575, 0.65, drift.g.mul(0.6).add(drift.r.mul(0.4)));
       const blooms = step(seat.w, here).mul(step(0.4, grows)).toVar();
       const long = seat.z.mul(0.24).add(0.34).mul(pressed.mul(0.6).oneMinus());
-      const lean = windward.mul(wind.mul(0.16)).add(aside.mul(0.35));
+      const nod = sin(air.clock.mul(seat.z.mul(2).add(4)).add(seat.w.mul(50))).mul(0.3).mul(wind.z).add(1);
+      const lean = wind.xy.mul(nod.mul(0.17)).add(aside.mul(0.35));
       const away = cameraPosition.xz.sub(place).length();
       const size = away.mul(0.0016).add(0.046).mul(seat.w.mul(0.4).add(0.8)).mul(blooms);
       const [part, up] = [corner.w, corner.y];
@@ -289,7 +307,7 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
       const head = vec3(corner.x.mul(c).sub(corner.z.mul(s)), up, corner.x.mul(s).add(corner.z.mul(c))).toVar();
       // Heads look up and a little toward the south, where the camera mostly is.
       head.assign(vec3(head.x, head.y.sub(head.z.mul(0.45)), head.z.add(head.y.mul(0.4))));
-      const top = vec3(place.x.add(lean.x), height.add(long), place.y.add(lean.y));
+      const top = vec3(place.x.add(lean.x), height.add(long).sub(dot(lean, lean).mul(1.4)), place.y.add(lean.y));
       const stem = vec3(place.x.add(corner.x.mul(size).mul(1.6)), height, place.y);
       const petals = select(
         kind.lessThan(0.46), paintOf(0xfdfaf0), select(kind.lessThan(0.56), paintOf(0xffd23f), paintOf(0x9c78e0)),
@@ -324,7 +342,6 @@ export function createGrass(land: Land, maps: Maps, groundColour: GroundColour, 
   return {
     meshes: all.map(({ mesh }) => mesh),
     follow(focus: Vector3, feet: Vector3) {
-      soldier.value.copy(feet);
       for (const { centre, ahead } of all) {
         centre.value.set(feet.x + (focus.x - feet.x) * ahead, feet.z + (focus.z - feet.z) * ahead);
       }

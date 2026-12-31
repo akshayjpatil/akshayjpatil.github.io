@@ -15,6 +15,7 @@ import {
 import type { Beacon, Spot } from '../lib/isle';
 import { paintOf, type Air } from './air';
 import { createBeacons, createStates, type Flame, type States } from './beacons';
+import { nearby, reliefOf } from './detail';
 import type { Land, Prop } from './land';
 import type { Painter } from './paint';
 import { isGreat, shapeOf, STANDING, type StoneKind } from './ruins';
@@ -56,15 +57,22 @@ function stoneMaterial(air: Air, paint: Painter, states?: States) {
     );
     return mix(bare, green, moss.mul(0.94));
   })();
+  // The bumps go with the stone, and are turned with it.
+  const across = own.x.add(own.z.mul(0.8)).add(luck.mul(9));
+  const relief = reliefOf(air, normal, own.add(luck.mul(9)), 3.4).mul(1.5).mul(nearby(60));
+  const grain = air.patterns.sample(vec2(across, own.y.add(own.x.mul(0.4))).div(1.3)).toVar();
+  // Lichen keeps to old stone in pale, round spots.
+  const lichen = smoothstep(0.66, 0.7, grain.g).mul(smoothstep(0.5, 0.6, grain.r));
+  const detail = vec3(grain.g.sub(0.5).mul(0.6).add(1)).add(vec3(0.3, 0.3, 0.12).mul(lichen)).sub(1).mul(nearby(30)).add(1);
   const position = turned(positionGeometry).mul(spot.w).add(spot.xyz);
-  if (!states) return paint({ colour, position, normal, soft: 0.14, rim: 0.28 });
+  if (!states) return paint({ colour, position, normal, relief, detail, soft: 0.14, rim: 0.28 });
 
   const lit = varying(states.at(kind.z.toInt()).x);
   const flicker = sin(air.clock.mul(7)).mul(0.08).add(sin(air.clock.mul(11.3)).mul(0.06)).add(1);
   const embers = smoothstep(1.15, 0.7, own.xz.length()).mul(smoothstep(8.38, 8.42, own.y));
   const warmth = smoothstep(4.5, 8.6, own.y).mul(0.42);
   const glow = vec3(1, 0.5, 0.16).mul(lit).mul(flicker).mul(embers.mul(2.4).add(warmth.mul(colour.add(0.1)).mul(1.6)));
-  return paint({ colour, position, normal, glow, soft: 0.14, rim: 0.28 });
+  return paint({ colour, position, normal, relief, detail, glow, soft: 0.14, rim: 0.28 });
 }
 
 export function createStones(land: Land, air: Air, paint: Painter) {

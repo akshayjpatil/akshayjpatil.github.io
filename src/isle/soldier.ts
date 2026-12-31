@@ -310,7 +310,8 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
    * runs. A wave goes down them, and each link follows a little later.
    */
   function scarf(dt: number) {
-    const gust = 0.5 + 0.5 * sin(clock * 0.9) * sin(clock * 0.37 + 1);
+    const breeze = air.windAt(chest.at.x, chest.at.z);
+    const gust = breeze.strength;
     const flying = smooth(1.2, 5, going);
     const right = spare[3].set(1, 0, 0).applyQuaternion(chest.turn);
     ways.forEach((tail, i) => {
@@ -326,6 +327,10 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
           mix(off, 1, lifted),
         );
         goal.normalize().applyQuaternion(chest.turn);
+        // The loose ends go with the wind.
+        goal.x += breeze.x * 0.22 * (k + 1);
+        goal.z += breeze.z * 0.22 * (k + 1);
+        goal.normalize();
         way.lerp(goal, fresh ? 1 : toward(24 - k * 3.2, dt)).normalize();
         const bone = bones[BONE.scarf + i * TAIL + k];
         bone.at.copy(joint);

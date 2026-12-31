@@ -21,8 +21,10 @@ import {
   positionWorld,
   smoothstep,
   vec2,
+  vec3,
 } from 'three/tsl';
 import { paintOf, type Air } from './air';
+import { caustics, nearby, reliefOf } from './detail';
 import type { Land } from './land';
 import type { Painter } from './paint';
 
@@ -186,7 +188,18 @@ function maps({ size, cells, cover, heightAt }: Land) {
 
 export function createGround(land: Land, air: Air, paint: Painter) {
   const cover = attribute<'vec4'>('cover', 'vec4');
+  const place = positionWorld.xz;
+  const { patterns } = air;
+  const grain = patterns.sample(place.div(1.9)).toVar();
+  // Rock is the roughest, then earth, and the turf under the blades is soft.
+  const rough = max(cover.y.mul(2), max(cover.w.mul(1.1), smoothstep(0.86, 0.7, normalWorldGeometry.y).mul(2))).add(0.5);
+  const fine = patterns.sample(place.div(0.62)).g.toVar();
+  const pebbles = smoothstep(0.66, 0.72, fine.mul(0.5).add(grain.g.mul(0.5))).mul(smoothstep(0.35, 0.7, cover.w));
+  const under = smoothstep(0.02, -0.3, positionWorld.y).mul(smoothstep(-7, -1, positionWorld.y));
   const material = paint({
+    relief: reliefOf(air, normalWorldGeometry, positionWorld, 5.6).mul(rough).mul(nearby(90)),
+    detail: vec3(fine.sub(0.5).mul(0.6).mul(nearby(16)).add(grain.g.sub(0.5).mul(0.55).mul(nearby(34))).add(1).add(pebbles.mul(nearby(26)).mul(0.4)))
+      .add(vec3(0.75, 0.9, 0.8).mul(caustics(air, place)).mul(under).mul(nearby(70)).mul(0.8)),
     colour: groundColour(air, cover, positionWorld.xz, positionWorld.y, normalWorldGeometry.y),
     soft: 0.16,
     rim: 0,

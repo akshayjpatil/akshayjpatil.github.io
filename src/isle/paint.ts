@@ -54,21 +54,33 @@ export interface Paint {
   rim?: number;
   /** A small, hard highlight, as on metal and wet stone. */
   gloss?: number;
+  /** Bumps, as what they add to the way that the surface faces. Left out of the plain stand-in, like `detail`. */
+  relief?: Node<'vec3'>;
+  /** Fine grain, which the colour is multiplied by. */
+  detail?: Node<'vec3'>;
   side?: Side;
 }
 
+/** How much of the light falls off as it does on real things, and not in broad tones. */
+const REAL = 0.5;
+
 class PaintLight extends LightingModel {
-  constructor(private readonly paint: Paint) {
+  constructor(
+    private readonly paint: Paint,
+    private readonly air: Air,
+  ) {
     super();
   }
 
   direct({ lightDirection, lightColor, reflectedLight }: Parameters<LightingModel['direct']>[0]) {
     const { soft = 0.12, through = 0, rim = 0.35, gloss = 0 } = this.paint;
     const direction = lightDirection as Node<'vec3'>;
-    const light = lightColor as Node<'vec3'>;
+    const light = (lightColor as Node<'vec3'>).mul(varying(this.air.sunshine(positionWorld.xz))).toVar();
     const facing = dot(normalView, direction).toVar();
     // Two broad tones, the second a little brighter where the sun strikes full on.
-    const tone = smoothstep(-soft * 0.4, soft, facing).mul(0.82).add(smoothstep(0.45, 0.62, facing).mul(0.18));
+    const broad = smoothstep(-soft * 0.4, soft, facing).mul(0.82).add(smoothstep(0.45, 0.62, facing).mul(0.18));
+    // Under them runs the light as it really falls off, which brings out the bumps.
+    const tone = mix(broad, max(facing, 0).pow(0.85).mul(1.12), REAL);
     const behind = max(dot(positionViewDirection, direction).negate(), 0);
     const leak = pow(behind, 3).mul(through).add(through * 0.25);
     const edge = max(dot(normalView, positionViewDirection), 0).oneMinus();
@@ -91,27 +103,32 @@ class PaintMaterial extends NodeMaterial {
   /** The colour in the shade, and any light of its own. */
   emissiveNode: Node<'vec3'> | null = null;
 
-  constructor(private readonly paint: Paint) {
+  constructor(
+    private readonly paint: Paint,
+    private readonly air: Air,
+  ) {
     super();
     this.lights = true;
   }
 
   setupLightingModel() {
-    return new PaintLight(this.paint);
+    return new PaintLight(this.paint, this.air);
   }
 }
 
 export function createPaint(air: Air) {
   return (paint: Paint) => {
-    const { colour, position, normal, cutout, glow, hollow, side = FrontSide } = paint;
-    const material = new PaintMaterial(paint);
-    const shade = air.shade(normal ?? normalWorld);
-    const shaded = colour.mul(hollow ? shade.mul(hollow) : shade);
+    const { colour, position, normal, cutout, glow, hollow, relief, detail, side = FrontSide } = paint;
+    const material = new PaintMaterial(paint, air);
+    const bumpy = relief ? normalize((normal ?? normalWorldGeometry).add(relief)) : normal;
+    const shade = air.shade(bumpy ?? normalWorld);
+    const fine = detail ? colour.mul(detail) : colour;
+    const shaded = fine.mul(hollow ? shade.mul(hollow) : shade);
     material.side = side;
-    material.colorNode = colour;
+    material.colorNode = fine;
     material.emissiveNode = glow ? shaded.add(glow) : shaded;
     if (position) material.positionNode = position;
-    if (normal) material.normalNode = normal.transformDirection(viewOf);
+    if (bumpy) material.normalNode = bumpy.transformDirection(viewOf);
     if (cutout) {
       material.opacityNode = cutout;
       material.alphaTest = 0.5;

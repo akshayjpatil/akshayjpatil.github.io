@@ -15,6 +15,7 @@ import type { Post } from '../jet/post';
 import { beingLit, newGame, SEA, turnBetween, type Game, type GameEvent } from '../lib/isle';
 import { createAir, SUN, type Air } from './air';
 import { createCast } from './cast';
+import { createDrift } from './drift';
 import { createEffects } from './effects';
 import { createFlora } from './flora';
 import { createGround } from './ground';
@@ -22,6 +23,7 @@ import { readable, type Land } from './land';
 import { createPaint } from './paint';
 import { createStones } from './stones';
 import type { Surveyed } from './survey';
+import { createTread, type Tread } from './tread';
 import { createWater } from './water';
 
 const SHADOW_REACH = 42;
@@ -59,6 +61,9 @@ interface Parts {
   stones: ReturnType<typeof createStones>;
   cast: ReturnType<typeof createCast>;
   effects: ReturnType<typeof createEffects>;
+  water: ReturnType<typeof createWater>;
+  drift: ReturnType<typeof createDrift>;
+  tread: Tread;
 }
 
 export class World {
@@ -94,7 +99,7 @@ export class World {
     scenery: Object3D[],
   ) {
     const { scene, sun } = this;
-    const { air, flora, stones, cast, effects } = parts;
+    const { air, flora, stones, cast, effects, water, drift } = parts;
     this.resting = newGame(land);
     scene.fogNode = air.fog;
     sun.color.setRGB(...air.look.sunlight.value.toArray());
@@ -106,7 +111,7 @@ export class World {
     sun.shadow.radius = 1.6;
     const edges = { left: -SHADOW_REACH, right: SHADOW_REACH, top: SHADOW_REACH, bottom: -SHADOW_REACH };
     Object.assign(sun.shadow.camera, edges, { near: 10, far: 320 });
-    scene.add(sun, sun.target, air.dome, ...scenery, flora.group, stones.group, cast.group, effects.group);
+    scene.add(sun, sun.target, air.dome, ...scenery, flora.group, stones.group, cast.group, effects.group, water.group, drift.mesh);
     this.advance(0, null, [], true);
   }
 
@@ -118,16 +123,18 @@ export class World {
     await breathe();
     const ground = createGround(land, air, paint);
     await breathe();
-    const water = createWater(land, air, ground.heights);
+    const tread = createTread(land.heightAt);
+    const water = createWater(land, air, ground.heights, tread);
     await breathe();
-    const flora = createFlora(land, ground, air, paint);
+    const flora = createFlora(land, ground, air, paint, tread);
     await breathe();
     const stones = createStones(land, air, paint);
     await breathe();
     const cast = createCast(air, paint, shapes);
     await breathe();
     const effects = createEffects(air, land.heightAt);
-    return new World(land, { air, flora, stones, cast, effects }, [ground.group, water]);
+    const drift = createDrift(land, air, paint);
+    return new World(land, { air, flora, stones, cast, effects, water, drift, tread }, [ground.group]);
   }
 
   /** Something still moves after a game has ended. */
@@ -198,6 +205,7 @@ export class World {
   /** Back to the view before a game. */
   rest() {
     this.parts.effects.clear();
+    this.parts.tread.clear();
     this.settled = this.fighting = this.shake = this.wonder = this.wonderLeft = 0;
     this.yaw = OPENING.yaw;
   }
@@ -213,7 +221,7 @@ export class World {
 
   /** Moves the world on by `dt`. `calm` keeps the camera from shaking. */
   advance(dt: number, game: Game | null, events: readonly GameEvent[], calm: boolean) {
-    const { air, flora, stones, cast, effects } = this.parts;
+    const { air, flora, stones, cast, effects, water, drift, tread } = this.parts;
     const { land, resting } = this;
     this.seconds += dt;
     air.clock.value = this.seconds;
@@ -231,7 +239,11 @@ export class World {
     this.shake = calm ? 0 : this.shake * Math.exp(-dt * 6);
     this.look(dt, game);
     const { soldier } = seen;
-    flora.follow(this.focus, this.muzzle.set(soldier.x, soldier.y, soldier.z));
+    const feet = this.muzzle.set(soldier.x, soldier.y, soldier.z);
+    tread.update(dt, game, feet, events);
+    drift.update(dt, soldier);
+    water.follow(feet);
+    flora.follow(this.focus, feet);
     this.shine();
   }
 

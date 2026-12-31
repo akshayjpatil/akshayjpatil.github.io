@@ -10,25 +10,32 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   RedFormat,
+  Vector2,
   type Node,
-  type Object3D,
   type Texture,
+  type Vector3,
 } from 'three/webgpu';
 import {
   attribute,
   cameraPosition,
+  cos,
   dot,
+  exp,
   float,
   Fn,
   max,
   mix,
   normalize,
+  positionGeometry,
   positionWorld,
   pow,
+  reflect,
   sin,
   smoothstep,
   texture,
+  uniform,
   varying,
+  varyingProperty,
   vec2,
   vec3,
   vec4,
@@ -38,6 +45,8 @@ import { setPlain } from '../jet/plain';
 import { SEA } from '../lib/isle';
 import { paintOf, type Air } from './air';
 import { LAGOON, type Land } from './land';
+import type { Tread } from './tread';
+import { HEADING } from './wind';
 
 /** As far as the sea is drawn. By then the haze has long swallowed it. */
 const HORIZON = 2800;
@@ -103,16 +112,17 @@ function shoreMap({ size, cells, heightAt, props }: Land) {
   return map;
 }
 
-/** A flat disc. Its rings are close together near the island, where the plain sea needs its corners. */
+/** Rings round a middle that goes with the soldier, close together there, where the waves are drawn as they are. */
 function disc() {
-  const across = 72;
-  const radii = [0, 70, 120, 150, 165, 178, 190, 202, 214, 228, 250, 300, 380, 520, 760, 1100, 1700, HORIZON];
+  const across = 128;
+  const radii = [0, 1.5, 3];
+  while (radii[radii.length - 1] < HORIZON) radii.push(radii[radii.length - 1] * 1.065 + 0.35);
   const position: number[] = [];
   const order: number[] = [];
   radii.forEach((radius, ring) => {
     for (let i = 0; i <= across; i++) {
       const angle = (i / across) * Math.PI * 2;
-      position.push(Math.cos(angle) * radius, SEA, Math.sin(angle) * radius);
+      position.push(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
       if (!ring || !i) continue;
       const at = ring * (across + 1) + i;
       const inner = at - across - 1;
@@ -125,10 +135,26 @@ function disc() {
   return geometry;
 }
 
+/** The swell: how long each wave is, how high, and how far it is turned from the wind, in radians. */
+const SWELL = [
+  { long: 21, high: 0.13, turn: 0.18 },
+  { long: 13, high: 0.085, turn: -0.42 },
+  { long: 7.9, high: 0.05, turn: 0.62 },
+  { long: 4.7, high: 0.028, turn: -0.16 },
+  { long: 2.9, high: 0.015, turn: 0.95 },
+].map(({ long, high, turn }) => {
+  const k = (Math.PI * 2) / long;
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const way = vec2(HEADING.x * cos - HEADING.z * sin, HEADING.z * cos + HEADING.x * sin);
+  // In deep water long waves run faster than short ones.
+  return { long, high, k, way, pace: Math.sqrt(9.81 * k) };
+});
+
 const lookFrom = () => normalize(positionWorld.sub(cameraPosition));
 
 /** What a lit, flat thing gets from the sun and the sky together. */
-const daylight = (air: Air) => air.look.sunlight.mul(0.5).add(air.look.skylight.mul(0.9));
+const daylight = (air: Air, sunny: Node<'float'> = float(1)) =>
+  air.look.sunlight.mul(sunny.mul(0.5)).add(air.look.skylight.mul(0.9));
 
 /** From the paint box of the sea, by depth, in tones that run into each other quickly. */
 const depths = (deep: Node<'float'>) => {
@@ -136,12 +162,38 @@ const depths = (deep: Node<'float'>) => {
   return mix(mix(shelf, BLUE, smoothstep(1.8, 6.5, deep)), DEEP, smoothstep(7, 14, deep));
 };
 
-function seaMaterial({ size, ...land }: Land, air: Air, heights: Texture) {
+function seaMaterial({ size, ...land }: Land, air: Air, heights: Texture, tread: Tread, middle: Node<'vec2'>) {
   const { patterns, clock, look, sun } = air;
   const place = positionWorld.xz;
+  /** How much of the swell gets to a place: little into the shallows, and none into the lagoon. */
+  const opened = (at: Node<'vec2'>, deep: Node<'float'>) =>
+    smoothstep(0.1, 4, deep).mul(0.9).add(0.1)
+      .mul(smoothstep(32, 46, at.sub(vec2(LAGOON.x, LAGOON.z)).mul(vec2(1, 1.7)).length()));
+  /** How far up the beach the water has washed, from -1 to 1. */
+  const washing = (at: Node<'vec2'>) => sin(clock.mul(0.8).add(patterns.sample(at.div(150)).r.mul(40)));
   const map = place.div(size).add(0.5);
   const shore = shoreMap({ size, ...land });
   const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const level = vec3(positionGeometry.x.add(middle.x), SEA, positionGeometry.z.add(middle.y));
+  const crest = varyingProperty('float', 'seaCrest');
+
+  // Each drop goes round in a circle, so that crests are sharper than troughs.
+  material.positionNode = Fn(() => {
+    const at = level.xz.toVar();
+    const uv = at.div(size).add(0.5);
+    const out = positionGeometry.xz.length();
+    const open = opened(at, texture(heights, uv).r.negate()).toVar();
+    const moved = vec3(0).toVar();
+    for (const { long, high, k, way, pace } of SWELL) {
+      const phase = dot(at, way).mul(k).sub(clock.mul(pace)).toVar();
+      const drawn = smoothstep(long * 6, long * 3, out).mul(high);
+      moved.addAssign(vec3(way.x.mul(cos(phase)).mul(-0.8), sin(phase), way.y.mul(cos(phase)).mul(-0.8)).mul(drawn));
+    }
+    moved.mulAssign(open);
+    crest.assign(moved.y);
+    moved.y.addAssign(washing(at).mul(0.055).mul(smoothstep(9, 0, texture(shore, uv).r)));
+    return level.add(moved);
+  })();
 
   const painted = Fn(() => {
     const far = positionWorld.sub(cameraPosition).length().toVar();
@@ -152,49 +204,75 @@ function seaMaterial({ size, ...land }: Land, air: Air, heights: Texture) {
     const drift = patterns.sample(place.div(31).add(vec2(clock.mul(-0.011), clock.mul(0.008)))).toVar();
     const ripple = patterns.sample(place.div(vec2(11, 9)).add(vec2(clock.mul(0.023), clock.mul(0.017)))).toVar();
     const near = smoothstep(420, 40, far).toVar();
+    const wind = air.wind(place).z.toVar();
+    const open = opened(place, deep).toVar();
+
+    // Which way the water faces: the swell, then ripples that a gust roughens, then the rings of steps.
+    const slope = vec2(0).toVar();
+    for (const { long, high, k, way, pace } of SWELL) {
+      const phase = dot(place, way).mul(k).sub(clock.mul(pace));
+      slope.addAssign(way.mul(cos(phase)).mul(k * high).mul(smoothstep(long * 45, long * 8, far)));
+    }
+    slope.mulAssign(open);
+    const chop = (metres: number, x: number, z: number, reach: number) =>
+      patterns.sample(place.div(metres).sub(vec2(clock.mul(x), clock.mul(z)))).ba.sub(0.5).mul(smoothstep(reach, reach * 0.15, far));
+    const rough = wind.mul(0.75).add(0.25).mul(open.mul(0.6).add(0.4));
+    slope.addAssign(chop(17, 0.07, 0.03, 900).add(chop(7.3, 0.12, 0.09, 380)).add(chop(2.6, 0.26, 0.11, 90)).mul(rough).mul(0.62));
+    const rings = tread.rings(place).toVar();
+    slope.addAssign(rings.xy.mul(0.7));
+    const facing = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
 
     // The depth is read off a wavering line, so that the tones meet like brush strokes.
-    const wavering = drift.g.sub(0.5).mul(deep.clamp(0, 4)).mul(0.9).add(slow.r.sub(0.5).mul(4).mul(smoothstep(1, 6, deep)));
+    const wavering = drift.g.sub(0.5).mul(deep.clamp(0, 4)).mul(0.7).add(slow.r.sub(0.5).mul(4).mul(smoothstep(1, 6, deep)));
     const colour = depths(deep.add(wavering)).toVar();
-    // Long, flat patches where the wind ruffles it.
-    const ruffled = smoothstep(0.5, 0.56, slow.g.mul(0.45).add(drift.r.mul(0.55)));
-    colour.assign(mix(colour, colour.mul(1.22).add(vec3(0.004, 0.02, 0.022)), ruffled.mul(0.6)));
-    // Crests that show as lighter dashes, the finer the nearer.
-    const crest = smoothstep(0.575, 0.6, ripple.g.mul(0.68).add(drift.g.mul(0.32)));
-    colour.assign(mix(colour, colour.mul(1.25).add(vec3(0.03, 0.07, 0.07)), crest.mul(near).mul(0.65)));
-    colour.mulAssign(daylight(air));
+    // Darker where a gust ruffles it, and light shines through the crests.
+    colour.mulAssign(wind.mul(-0.22).add(1.1));
+    colour.assign(mix(colour, colour.mul(1.35).add(vec3(0.0, 0.07, 0.06)), smoothstep(0.02, 0.2, crest)));
+    const sunny = air.sunshine(place).toVar();
+    const light = daylight(air, sunny).toVar();
+    // The side of a wave that faces the sun is lit.
+    colour.mulAssign(light.mul(dot(facing, sun).mul(0.55).add(0.72)));
 
     // The flatter it is looked at, the more it gives back of the sky.
-    const flat = pow(ray.y.abs().oneMinus(), 5).toVar();
-    const above = normalize(vec3(ray.x, ray.y.abs(), ray.z));
-    const mirrored = mix(air.haze(above), look.upper, smoothstep(0.02, 0.4, above.y));
-    colour.assign(mix(colour, mirrored, flat.mul(0.55).mul(ripple.r.mul(0.7).add(0.6).clamp(0, 1))));
+    const back = max(dot(facing, ray.negate()), 0.02);
+    const mirrors = pow(back.oneMinus(), 5).mul(0.96).add(0.025).toVar();
+    const bounced = reflect(ray, facing).toVar();
+    bounced.y.assign(bounced.y.abs());
+    colour.assign(mix(colour, air.mirror(bounced), mirrors.mul(0.8)));
 
-    // The sun, in flakes that come and go where two ripples meet.
-    const toward = max(dot(vec3(ray.x, ray.y.negate(), ray.z), sun), 0).toVar();
-    const flakes = patterns.sample(place.div(vec2(6.5, 5)).add(vec2(clock.mul(-0.041), clock.mul(0.029)))).g;
-    const flash = smoothstep(0.645, 0.675, flakes.mul(0.5).add(ripple.g.mul(0.5)).add(pow(toward, 6).mul(0.045)));
-    colour.addAssign(look.glow.mul(flash.mul(pow(toward, 3).mul(3.2).add(0.25)).mul(smoothstep(900, 200, far))));
-    colour.addAssign(look.glow.mul(pow(toward, 24).mul(0.35)));
+    // The sun, broken up by every ripple.
+    const toward = max(dot(bounced, sun), 0).toVar();
+    const glint = pow(toward, 420).mul(9).add(pow(toward, 60).mul(0.55)).add(pow(toward, 9).mul(0.08));
+    colour.addAssign(look.glow.mul(glint).mul(sunny).mul(smoothstep(1400, 200, far)));
 
-    // Foam in crisp shapes: a collar at the shore that comes and goes, and lines that roll in and break up.
+    // Foam: a collar at the shore that comes and goes, and lines that roll in and break up.
     const frayed = ripple.g.sub(0.5).mul(1.1).add(drift.g.sub(0.5).mul(1.5)).toVar();
-    const lap = sin(clock.mul(0.8).add(slow.r.mul(40))).mul(0.3).add(0.75);
-    const collar = smoothstep(0.1, -0.1, away.add(frayed).sub(lap));
-    const line = away.div(3.4).add(clock.mul(0.16)).add(frayed.mul(0.42)).add(slow.g.mul(3)).fract();
+    const lace = patterns.sample(place.div(2.3).add(vec2(clock.mul(0.02), clock.mul(-0.014)))).g
+      .mul(0.6).add(ripple.g.mul(0.4)).toVar();
+    const lap = washing(place).mul(0.3).add(0.75).toVar();
+    const collar = smoothstep(0.12, -0.12, away.add(frayed).sub(lap));
+    // What a wave leaves as it draws back: a net that thins out.
+    const left = smoothstep(2.6, 0.4, away.add(frayed)).mul(smoothstep(0.5, 0.58, lace));
+    const line = away.div(3.4).add(clock.mul(0.16)).add(frayed.mul(0.42)).add(slow.g.mul(3)).fract().toVar();
     const thin = smoothstep(8.5, 1, away).mul(0.3);
-    const holes = smoothstep(0.43, 0.47, flakes.mul(0.4).add(drift.r.mul(0.6)));
+    const holes = smoothstep(0.42, 0.5, lace.mul(0.5).add(drift.r.mul(0.5)));
     const lines = smoothstep(thin, thin.sub(0.05), line).mul(smoothstep(8.5, 7, away)).mul(holes);
-    const foam = max(collar, lines.mul(0.85)).toVar();
-    colour.assign(mix(colour, FOAM.mul(daylight(air)).mul(1.08), foam));
+    const trailing = smoothstep(0.62, thin, line).mul(smoothstep(7, 4, away)).mul(smoothstep(0.54, 0.6, lace)).mul(0.5);
+    // White tops, where a gust meets a crest.
+    const tops = smoothstep(0.13, 0.24, crest.add(wind.mul(0.06))).mul(smoothstep(0.5, 0.6, lace)).mul(near).mul(0.7);
+    const foam = max(max(max(collar, left.mul(0.65)), max(lines.mul(0.9), trailing)), max(tops, rings.z.mul(0.8))).toVar();
+    colour.assign(mix(colour, FOAM.mul(light).mul(lace.mul(0.35).add(0.88)), foam));
 
-    const thick = smoothstep(0, 0.5, deep).mul(0.3).add(smoothstep(0.5, 2.5, deep).mul(0.2)).add(0.5);
-    return vec4(colour, max(max(thick, flat.mul(0.9)), foam));
+    // Clear at the edge, and the longer the way through it the less is seen of the bed.
+    const through = max(deep, 0).div(max(ray.y.abs(), 0.25));
+    const thick = exp(through.mul(-0.62)).oneMinus().mul(0.8).add(0.2);
+    return vec4(colour, max(max(thick, mirrors), foam).mul(smoothstep(-0.12, 0.05, deep.add(0.06))));
   })();
   material.colorNode = painted.rgb;
   material.opacityNode = painted.a;
 
   const plain = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
+  plain.positionNode = level;
   const deep = texture(heights, map).r.negate();
   const away = texture(shore, map).r;
   const ray = lookFrom();
@@ -259,24 +337,52 @@ function ribbon({ brook }: Land) {
   return geometry;
 }
 
-function brookMaterial(air: Air) {
+function brookMaterial(air: Air, tread: Tread) {
   const { patterns, clock, look } = air;
   const flow = attribute<'vec4'>('flow', 'vec4');
   const seen = (light: Node<'vec3'>) => {
     const { x: along, y: side, z: steep, w: foam } = flow;
     const strands = patterns.sample(vec2(side.div(9), along.div(60).sub(clock.mul(0.13)))).g;
     const chop = patterns.sample(vec2(side.div(12), along.div(16).sub(clock.mul(0.07)))).g;
-    const calm = mix(SHALLOW, TURQUOISE, smoothstep(0.35, 0.55, chop).mul(0.7).add(0.3));
+    const lace = patterns.sample(vec2(side.div(3.1), along.div(4.4).sub(clock.mul(0.24)))).g;
+    const calm = mix(SHALLOW, TURQUOISE, smoothstep(0.35, 0.55, chop).mul(0.4).add(0.6));
     const white = max(
       smoothstep(0.42, 0.5, strands).mul(0.75).add(0.25).mul(steep),
-      smoothstep(0.7, 0.74, chop.add(foam.mul(0.36))),
+      smoothstep(0.68, 0.84, chop.add(foam.mul(0.36))).mul(smoothstep(0.46, 0.6, lace)),
     );
     return vec4(mix(calm, FOAM, white).mul(light), max(white, float(0.9)).mul(attribute<'float'>('ending', 'float')));
   };
   const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  const painted = seen(daylight(air));
+  const place = positionWorld.xz;
+  const painted = Fn(() => {
+    const { x: along, y: side, z: steep, w: foam } = flow;
+    const ray = lookFrom().toVar();
+    const sunny = air.sunshine(place).toVar();
+    const water = seen(daylight(air, sunny)).toVar();
+    // Ripples run down it, two sizes at two paces, and are lost in the white of a fall.
+    const run = (metres: number, pace: number) =>
+      patterns.sample(vec2(side.div(metres), along.div(metres * 2.2).sub(clock.mul(pace)))).ba.sub(0.5);
+    const rings = tread.rings(place).toVar();
+    const slope = run(5.5, 0.16).add(run(1.9, 0.34).mul(0.7)).mul(steep.mul(1.2).add(foam.mul(0.4)).add(0.22)).add(rings.xy.mul(0.7));
+    const facing = normalize(vec3(slope.x, 1, slope.y)).toVar();
+    const bounced = reflect(ray, facing).toVar();
+    bounced.y.assign(bounced.y.abs());
+    const level = steep.oneMinus();
+    const mirrors = pow(max(dot(facing, ray.negate()), 0.02).oneMinus(), 5).mul(0.9).add(0.03).mul(level).toVar();
+    const toward = max(dot(bounced, air.sun), 0);
+    const glint = pow(toward, 260).mul(7).add(pow(toward, 40).mul(0.4)).mul(sunny).mul(level);
+    const colour = mix(water.rgb, air.mirror(bounced), mirrors.mul(0.85)).add(look.glow.mul(glint));
+    const white = max(smoothstep(0.55, 0.9, water.g), rings.z).toVar();
+    // Clear where it is calm, so that its bed shows.
+    const clear = mix(float(0.84), 1, max(max(white, steep), mirrors));
+    // A fall is made of many threads, some in front of others.
+    const threads = patterns.sample(vec2(side.div(3.4), along.div(46).sub(clock.mul(0.17)))).g
+      .add(patterns.sample(vec2(side.div(1.3), along.div(19).sub(clock.mul(0.44)))).g).mul(0.5);
+    const falls = mix(float(1), smoothstep(0.32, 0.66, threads).mul(0.6).add(0.5), steep);
+    return vec4(mix(colour, FOAM.mul(daylight(air, sunny)), rings.z.mul(0.8)).mul(falls), water.a.mul(clear));
+  })();
   const ray = lookFrom();
-  material.colorNode = mix(painted.rgb, look.upper, pow(ray.y.abs().oneMinus(), 4).mul(0.25).mul(flow.z.oneMinus()));
+  material.colorNode = painted.rgb;
   material.opacityNode = painted.a;
   const plain = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
   const simple = seen(varying(daylight(air)));
@@ -287,13 +393,18 @@ function brookMaterial(air: Air) {
 }
 
 /** `heights` is the ground's map of them. */
-export function createWater(land: Land, air: Air, heights: Texture): Object3D {
-  const sea = new Mesh(disc(), seaMaterial(land, air, heights));
+export function createWater(land: Land, air: Air, heights: Texture, tread: Tread) {
+  const middle = uniform(new Vector2());
+  const sea = new Mesh(disc(), seaMaterial(land, air, heights, tread, middle));
   sea.frustumCulled = false;
   sea.renderOrder = 20;
-  const brook = new Mesh(ribbon(land), brookMaterial(air));
+  const brook = new Mesh(ribbon(land), brookMaterial(air, tread));
   brook.renderOrder = 21;
   const group = new Group();
   group.add(sea, brook);
-  return group;
+  return {
+    group,
+    /** Keeps the drawn waves around the soldier. */
+    follow: ({ x, z }: Vector3) => void middle.value.set(x, z),
+  };
 }
