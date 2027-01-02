@@ -228,7 +228,7 @@ export function runStage(stage: HTMLElement, name: string, opened: Renderer, pla
   });
   // Escape, or a swipe, can take the screen back without asking the game.
   document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement) return;
+    if (document.fullscreenElement || full.leftAsAsked()) return;
     pause();
     full.leave();
   });
