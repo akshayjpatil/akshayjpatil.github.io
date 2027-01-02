@@ -225,6 +225,11 @@ export const foeKinds: Record<FoeKind, Nature> = {
 const HEALTH = 6;
 const MAGAZINE = 30;
 const JOG = 6.2;
+/** How quickly the soldier gets going, and stops: a beat to get up to speed, and less to pull up. */
+const SET_OFF = 7.5;
+const PULL_UP = 10;
+/** Radians a second that the soldier turns, at most. */
+const TURNS = 10;
 /** How much of the jog is left while firing, except when running away. */
 const FIRING_PACE = 0.75;
 const BODY = 0.35;
@@ -289,16 +294,17 @@ const boons: readonly { name: string; give(game: Game): void }[] = [
 ];
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+const mix = (a: number, b: number, share: number) => a + (b - a) * share;
 const between = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 const yawTo = (x: number, z: number) => Math.atan2(-x, -z);
 /** The short way round from one yaw to another. */
 export const turnBetween = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 /** Turns towards a yaw, quickly at first and gently at the end. */
-function turn(from: number, to: number, quickness: number, dt: number) {
+function turn(from: number, to: number, quickness: number, dt: number, most = Infinity) {
   const whole = turnBetween(from, to);
   const step = Math.max(Math.abs(whole) * (1 - Math.exp(-quickness * dt)), dt * 1.5);
-  const yaw = from + Math.sign(whole) * Math.min(Math.abs(whole), step);
+  const yaw = from + Math.sign(whole) * Math.min(Math.abs(whole), step, most * dt);
   return Math.atan2(Math.sin(yaw), Math.cos(yaw));
 }
 
@@ -552,6 +558,24 @@ export function carryOn(game: Game, ground: Ground): void {
 
 // The soldier
 
+/**
+ * Brings the velocity nearer to the wished-for one. Going on another way is an
+ * arc that keeps the speed up, and only turning back goes through a stop.
+ */
+function gather(soldier: Soldier, wish: Spot, dt: number) {
+  const [speed, wished] = [Math.hypot(soldier.vx, soldier.vz), Math.hypot(wish.x, wish.z)];
+  const along = speed && wished ? (soldier.vx * wish.x + soldier.vz * wish.z) / (speed * wished) : 1;
+  const ease = 1 - Math.exp(-dt * (wished < speed ? PULL_UP : mix(PULL_UP, SET_OFF, clamp(along, 0, 1))));
+  const vx = soldier.vx + (wish.x - soldier.vx) * ease;
+  const vz = soldier.vz + (wish.z - soldier.vz) * ease;
+  const left = Math.hypot(vx, vz);
+  // From a right angle on, less and less of the speed is kept.
+  const kept = mix(left, speed + (wished - speed) * ease, clamp(1 + along * 2, 0, 1));
+  const scale = left > 0.01 ? Math.max(1, kept / left) : 1;
+  soldier.vx = vx * scale;
+  soldier.vz = vz * scale;
+}
+
 function moveSoldier(game: Game, ground: Ground, controls: Controls, dt: number) {
   const { soldier } = game;
   const push = Math.hypot(controls.x, controls.z);
@@ -580,9 +604,7 @@ function moveSoldier(game: Game, ground: Ground, controls: Controls, dt: number)
   }
   const walker: Walker = { x: soldier.x, z: soldier.z, radius: BODY, deepest: WAIST };
   steerRound(ground, walker, wish, solids);
-  const ease = 1 - Math.exp(-dt * 9);
-  soldier.vx += (wish.x - soldier.vx) * ease;
-  soldier.vz += (wish.z - soldier.vz) * ease;
+  gather(soldier, wish, dt);
   walk(ground, walker, { x: soldier.vx, z: soldier.vz }, dt, solids);
 
   // What it came to. Being pushed out of something is not running.
@@ -595,7 +617,7 @@ function moveSoldier(game: Game, ground: Ground, controls: Controls, dt: number)
   soldier.y = ground.heightAt(soldier.x, soldier.z);
   soldier.wading = SEA - soldier.y > KNEES;
   if (Math.hypot(soldier.vx, soldier.vz) > 0.4) {
-    soldier.yaw = turn(soldier.yaw, yawTo(soldier.vx, soldier.vz), 11, dt);
+    soldier.yaw = turn(soldier.yaw, yawTo(soldier.vx, soldier.vz), 11, dt, TURNS);
   }
 }
 
