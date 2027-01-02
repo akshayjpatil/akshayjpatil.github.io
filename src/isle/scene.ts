@@ -34,6 +34,10 @@ const CHASE = { back: 6.6, up: 3.1, fight: 2.4, wonder: 5 };
 const WONDER_SECONDS = 3;
 /** Radians a second that the camera swings round to where the soldier goes, at most. */
 const SWING = 1.15;
+/** How closely the camera keeps up, so that he pulls ahead a little as he sets off and is caught up with as he stops. */
+const KEEP_UP = 11;
+/** Further than this he has not run but is somewhere else, and the camera with him. */
+const ELSEWHERE = 2.5;
 /** Before a game: low and close behind, looking north to the summit. */
 const OPENING = { back: 5, up: 2, side: 1.5, gaze: 1.5, yaw: 0 };
 /** The same on a stage narrower than 1.9 times its height, where the button would cover the soldier. */
@@ -76,6 +80,8 @@ export class World {
   private readonly eye = new Vector3();
   private readonly gaze = new Vector3();
   private readonly muzzle = new Vector3();
+  /** Where the camera takes the soldier to be. */
+  private readonly followed = { x: 0, z: 0 };
   private seconds = 0;
   /** 0 is the view before a game, and 1 the view in play. */
   private settled = 0;
@@ -130,7 +136,7 @@ export class World {
     await breathe();
     const stones = createStones(land, air, paint);
     await breathe();
-    const cast = createCast(air, paint, shapes);
+    const cast = createCast(air, paint, shapes, land.heightAt);
     await breathe();
     const effects = createEffects(air, land.heightAt);
     const drift = createDrift(land, air, paint);
@@ -249,8 +255,15 @@ export class World {
 
   private look(dt: number, game: Game | null) {
     const { camera, land, eye, gaze } = this;
-    const { x, z, y } = game?.soldier ?? { ...land.start, y: land.heightAt(land.start.x, land.start.z) };
+    const subject = game?.soldier ?? { ...land.start, y: land.heightAt(land.start.x, land.start.z) };
+    const { y } = subject;
     const fresh = this.settled === 0;
+    const { followed } = this;
+    const away = Math.hypot(subject.x - followed.x, subject.z - followed.z);
+    const near = fresh || away > ELSEWHERE ? 1 : 1 - Math.exp(-dt * KEEP_UP);
+    followed.x = mix(followed.x, subject.x, near);
+    followed.z = mix(followed.z, subject.z, near);
+    const { x, z } = followed;
     if (!game) this.settled = 0;
     else if (dt) this.settled = Math.min(1, this.settled + dt / SETTLE_SECONDS);
     if (game) {

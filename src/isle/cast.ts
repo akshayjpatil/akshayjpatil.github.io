@@ -7,8 +7,8 @@ import { createFoes } from './foes';
 import type { Painter } from './paint';
 import { createSoldier, type Standing } from './soldier';
 
-export function createCast(air: Air, paint: Painter, shapes: CastShapes) {
-  const soldier = createSoldier(shapes.soldier, air, paint);
+export function createCast(air: Air, paint: Painter, shapes: CastShapes, heightAt: (x: number, z: number) => number) {
+  const soldier = createSoldier(shapes.soldier, air, paint, heightAt);
   const foes = createFoes(shapes, air, paint);
   const group = new Group();
   group.add(soldier.group, foes.group);

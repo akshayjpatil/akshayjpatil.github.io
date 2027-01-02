@@ -177,6 +177,33 @@ test('starting, walking with the keys, pausing and quitting', async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test('starting again right after quitting is not paused by the browser giving the screen back late', async ({ page }) => {
+  // Full screen that tells of its end only when the test says so.
+  await page.addInitScript(() => {
+    let full: Element | null = null;
+    const tell = () => document.dispatchEvent(new Event('fullscreenchange'));
+    Object.defineProperty(Document.prototype, 'fullscreenElement', { get: () => full });
+    Element.prototype.requestFullscreen = async function () {
+      full = this;
+      tell();
+    };
+    Document.prototype.exitFullscreen = async () => void (full = null);
+    Object.assign(window, { tell, takeBack: () => ((full = null), tell()) });
+  });
+  const tellNow = (what: string) => page.evaluate((what) => (window as unknown as Record<string, () => void>)[what](), what);
+  await openIsle(page);
+  await start(page).click();
+  await page.keyboard.press('Escape');
+  await expectState(page, 'idle');
+  await page.evaluate(() => Object.assign(Element.prototype, { requestFullscreen: undefined }));
+  await start(page).click();
+  await tellNow('tell');
+  await expectState(page, 'playing');
+  // One that nobody asked for still pauses.
+  await tellNow('takeBack');
+  await expectState(page, 'paused');
+});
+
 test('one finger anywhere on the stage moves the soldier', async ({ page, context }) => {
   await openIsle(page);
   await start(page).click();

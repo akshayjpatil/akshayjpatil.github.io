@@ -1,15 +1,16 @@
 /**
  * How the soldier moves. Every pose is worked out from the state of the game:
- * each foot is planted on the ground until its next step, the upper body turns
+ * the legs follow the feet (see footwork.ts), the upper body turns
  * to what the rifle points at, and both hands reach for the rifle.
  */
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { clamp, mix, smooth } from '../jet/noise';
 import { foeKinds, type Foe, type Soldier } from '../lib/isle';
 import { Puppets } from './cast-puppet';
-import { bend, facing, Frame, fract, squared, toward, way, wrap, X, Y, Z } from './cast-rig';
+import { bend, facing, Frame, squared, toward, way, wrap, X, Y, Z } from './cast-rig';
 import type { Shapes } from './cast-sculpt';
 import type { Air } from './air';
+import { createFootwork } from './footwork';
 import type { Painter } from './paint';
 import { BONE, JOINT, LINK, REST, RIFLE, SIDES, TAIL } from './soldier-body';
 
@@ -24,23 +25,15 @@ const FOOT = 1.13;
 const ARM = 1.07;
 const GUN = 0.95;
 const NECK_IN = 0.04;
+/** Radians a second that his hips turn, at most. */
+const TURN = 10;
+/** Metres that his hips sink to keep a foot on the ground, at most. */
+const DIP = 0.13;
 const [THIGH, SHIN] = [JOINT.knee[1] - JOINT.hip[1], JOINT.ankle[1] - JOINT.knee[1]].map(abs);
 const [UPPER, FORE] = [JOINT.elbow[1] - JOINT.shoulder[1], JOINT.wrist[1] - JOINT.elbow[1]].map((v) => abs(v) * ARM);
 /** From the ankle down to the ground, and forward to the ball of the foot. */
 const ANKLE = JOINT.ankle[1] * FOOT;
 const BALL = -JOINT.toe[2] * FOOT;
-
-interface Foot {
-  /** Where the ball of the foot is, and where it was when it left the ground. */
-  at: Vector3;
-  from: Vector3;
-  yaw: number;
-  /** Above 0 the heel is up, below 0 the toes. */
-  pitch: number;
-  planted: boolean;
-  /** 0 to 1 through a single step to stand comfortably, or 1 when there is none. */
-  step: number;
-}
 
 const frame = (at: readonly [number, number, number], turn = new Quaternion()) => {
   const made = new Frame();
@@ -86,7 +79,7 @@ export interface Standing {
   yaw: number;
 }
 
-export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
+export function createSoldier(shapes: Shapes, air: Air, paint: Painter, heightAt: (x: number, z: number) => number) {
   const puppets = new Puppets(shapes, REST, 1, paint, ({ tint, extra, rest, mood }) => {
     // Faint patches on the cloth, as if dabbed on with a broad brush.
     const dab = air.patterns.sample(rest.xy.mul(1.35).add(rest.zz.mul(0.8))).r;
@@ -102,28 +95,22 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
     (bone) => bones[bone],
   );
   const [rifle, magazine] = [bones[BONE.rifle], bones[BONE.magazine]];
-  const feet = SIDES.map((): Foot => ({
-    at: new Vector3(),
-    from: new Vector3(),
-    yaw: 0,
-    pitch: 0,
-    planted: true,
-    step: 1,
-  }));
+  const footwork = createFootwork(heightAt, BALL);
+  const { feet } = footwork;
   /** Which way each link of the scarf's two tails points. */
   const ways = SIDES.map(() => Array.from({ length: TAIL }, () => new Vector3()));
   const at = new Vector3();
+  /** How far he leans, and how fast that changes: he sways a little before he is still. */
   const lean = new Vector3();
+  const swaying = new Vector3();
   const before = new Vector3();
   const [ready, low, held, hand] = [new Frame(), new Frame(), new Frame(), new Frame()];
   const [chestTurn, headTurn, still] = [new Quaternion(), new Quaternion(), new Quaternion()];
-  let [clock, phase, hips, aim, pitch, shouldered, going, back, fallen, cheer, seen] = [
+  let [clock, hips, aim, pitch, shouldered, going, back, fallen, cheer, seen, dip] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   ];
-  let [slopeX, slopeZ] = [0, 0];
   let fresh = true;
 
-  const ground = (x: number, z: number) => at.y + slopeX * (x - at.x) + slopeZ * (z - at.z);
   const place = (bone: number, parent: Frame, from: readonly number[], to: readonly number[]) =>
     bones[bone].at
       .set(to[0] - from[0], to[1] - from[1], to[2] - from[2])
@@ -138,113 +125,50 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
 
   /** Forgets how he moved: he is somewhere else now. */
   function settle(yaw: number, aiming: number) {
-    [hips, aim, phase, going] = [yaw, aiming, 0, 0];
-    [slopeX, slopeZ] = [0, 0];
+    [hips, aim, going, back, dip] = [yaw, aiming, 0, 0, 0];
     lean.set(0, 0, 0);
-    feet.forEach((foot, i) => {
-      comfortable(i, foot.at);
-      foot.from.copy(foot.at);
-      Object.assign(foot, { yaw: hips - SIDES[i] * 0.16, pitch: 0, planted: true, step: 1 });
-    });
+    swaying.set(0, 0, 0);
+    footwork.settle(at, hips);
     fresh = true;
   }
 
-  /** Where the ball of a foot is when he stands. The left one is a little ahead. */
-  function comfortable(i: number, into: Vector3) {
-    const [side, ahead] = [SIDES[i] * 0.125, (i ? -0.02 : 0.1) + BALL * 0.5];
-    const [s, c] = [sin(hips), cos(hips)];
-    const [x, z] = [at.x + c * side - s * ahead, at.z - s * side - c * ahead];
-    return into.set(x, ground(x, z), z);
+  /** How much the ground rises a metre toward a heading. */
+  function slope(x: number, z: number, yaw: number) {
+    const [dx, dz] = [-sin(yaw) * 0.15, -cos(yaw) * 0.15];
+    return clamp((heightAt(x + dx, z + dz) - heightAt(x - dx, z - dz)) / 0.3, -1, 1);
   }
 
-  /** Puts the feet where they are now, and says how high the hips may be. */
-  function walk(speed: number, dirX: number, dirZ: number, dt: number) {
-    const run = smooth(1.6, 4.6, speed);
-    const stride = 0.8 + 0.44 * speed;
-    const [s, c] = [sin(hips), cos(hips)];
-    /** 1 when he runs the way that his hips face, -1 when backward. */
-    const onward = -(dirX * s + dirZ * c);
-    const stance = min(stride * mix(0.6, 0.3, run), 0.94) * mix(0.62, 1, onward * onward);
-    const duty = stance / stride;
-    if (speed > 0.35) phase = fract(phase + (speed * dt) / stride);
-    feet.forEach((foot, i) => {
-      const { at: ball, from } = foot;
-      const yaw = hips - SIDES[i] * mix(0.16, 0.05, run);
-      if (speed <= 0.35) {
-        // Standing: finish the step, or take one if the foot stands awkwardly.
-        const goal = comfortable(i, spare[0]);
-        const off = hypot(goal.x - ball.x, goal.z - ball.z);
-        const other = feet[1 - i];
-        if (!foot.planted || (foot.step === 1 && other.step === 1 && (off > 0.13 || abs(wrap(yaw - foot.yaw)) > 0.4))) {
-          if (foot.planted || foot.step === 1) {
-            from.copy(ball);
-            foot.step = 0;
-          }
-          foot.planted = true;
-        }
-        if (foot.step < 1) {
-          foot.step = min(1, foot.step + dt / 0.26);
-          const t = smooth(0, 1, foot.step);
-          ball.lerpVectors(from, goal, t);
-          ball.y += sin(t * PI) * 0.07;
-          foot.yaw += wrap(yaw - foot.yaw) * t;
-        }
-        foot.pitch += (sin(foot.step * PI) * 0.35 - foot.pitch) * toward(14, dt);
-        return;
-      }
-      foot.step = 1;
-      const here = fract(phase + i * 0.5);
-      if (here < duty) {
-        if (!foot.planted) foot.planted = true;
-        const u = here / duty;
-        ball.y = ground(ball.x, ball.z);
-        const strike = -0.28 * (1 - run * 0.5) * smooth(0.22, 0, u);
-        foot.pitch =
-          onward > -0.2
-            ? strike + mix(0.75, 1.0, run) * smooth(0.5, 1, u) ** 1.4
-            : 0.5 * (smooth(0.35, 0, u) + 0.4 * smooth(0.7, 1, u));
-        return;
-      }
-      if (foot.planted) {
-        from.copy(ball);
-        foot.planted = false;
-      }
-      const t = (here - duty) / (1 - duty);
-      // Where he will be when it comes down, and ahead of that.
-      const left = (1 - t) * (1 - duty) * stride;
-      const ahead = left + stance * mix(0.5, 0.43, run) + BALL * 0.55 * onward;
-      const side = SIDES[i] * mix(0.11, 0.075, run);
-      const [x, z] = [at.x + dirX * ahead + c * side, at.z + dirZ * ahead - s * side];
-      const share = mix(t, smooth(0, 1, t), 0.55);
-      ball.set(mix(from.x, x, share), 0, mix(from.z, z, share));
-      const lift = mix(0.09, 0.3, run) * sin(PI * t ** 0.8) * mix(0.6, 1, abs(onward));
-      ball.y = mix(from.y, ground(x, z), share) + lift;
-      foot.yaw += wrap(yaw - foot.yaw) * t;
-      const swung = mix(1.0, -0.28 * (1 - run * 0.5), smooth(0.25, 1, t)) + run * 0.45 * sin(PI * min(t * 1.6, 1));
-      foot.pitch = onward > -0.2 ? swung : 0.5 * sin(PI * t) + 0.3;
-    });
-    // Down on each foot, and up between them; the other way round when walking.
-    const bounce = cos(FULL * 2 * (phase - duty / 2));
-    return { run, onward, duty, bounce: speed > 0.35 ? bounce : 0 };
-  }
-
-  function legs() {
+  function legs(kneeling: number) {
     SIDES.forEach((side, i) => {
       const { hip, ankle, toe } = JOINT;
       const foot = feet[i];
       place(BONE.thigh + i, pelvis, JOINT.pelvis, [hip[0] * side, hip[1], hip[2]]);
       const { at: ankleAt, turn } = bones[BONE.foot + i];
-      // It rolls over its ball as the heel comes up, and over the heel as the toes do.
-      facing(turn, foot.yaw, -foot.pitch);
-      ankleAt
-        .set(0, ANKLE - toe[1] * FOOT, BALL)
-        .applyQuaternion(turn)
-        .add(foot.at);
-      ankleAt.y += toe[1] * FOOT + max(-foot.pitch, 0) * (BALL + 0.07);
+      const { x, z } = foot.at;
+      // Near the ground the sole lies along it.
+      const near = foot.weight * (1 - kneeling);
+      const rise = atan2(slope(x, z, foot.yaw), 1) * near;
+      const tilt = atan2(slope(x, z, foot.yaw - PI / 2), 1) * near * 0.8;
       const pole = spare[3].set(-sin(foot.yaw) - sin(hips), 0.25, -cos(foot.yaw) - cos(hips));
       pole.addScaledVector(X, side * cos(hips) * 0.22).addScaledVector(Z, -side * sin(hips) * 0.22);
-      const short = bend(bones[BONE.thigh + i], bones[BONE.shin + i], ankleAt, [THIGH, SHIN], pole, 1);
-      if (short) ankleAt.addScaledVector(way, -short);
+      let heel = foot.pitch;
+      for (let tries = 0; tries < 4; tries++) {
+        // It rolls over its ball as the heel comes up, and over the heel as the toes do.
+        facing(turn, foot.yaw, rise - heel, tilt);
+        ankleAt
+          .set(0, ANKLE - toe[1] * FOOT, BALL)
+          .applyQuaternion(turn)
+          .add(foot.at);
+        ankleAt.y += toe[1] * FOOT + max(-heel, 0) * (BALL + 0.07);
+        const short = bend(bones[BONE.thigh + i], bones[BONE.shin + i], ankleAt, [THIGH, SHIN], pole, 1);
+        if (!short) break;
+        // A leg that is left behind comes up on its toes, and only then off the ground.
+        if (foot.planted && heel < 1.1 && tries < 3) heel = min(heel + short * 5 + 0.02, 1.1);
+        else {
+          ankleAt.addScaledVector(way, -short);
+          break;
+        }
+      }
       halfway(BONE.knee + i, BONE.thigh + i, BONE.shin + i);
       const front = bones[BONE.toe + i];
       front.at
@@ -253,7 +177,7 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
         .applyQuaternion(turn)
         .add(ankleAt);
       // The toes stay flat on the ground while the heel comes up.
-      facing(front.turn, foot.yaw, foot.planted ? max(-foot.pitch, 0) : -foot.pitch * 0.75);
+      facing(front.turn, foot.yaw, rise + (foot.planted ? max(-heel, 0) : -heel * 0.75), tilt);
     });
   }
 
@@ -356,13 +280,6 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
   ) {
     const moved = hypot(state.x - before.x, state.z - before.z);
     const jumped = moved > 2.5 + dt * 12;
-    if (!jumped && moved > 0.004) {
-      // The slope of the ground comes from how he rises and falls as he goes.
-      const error = state.y - before.y - slopeX * (state.x - before.x) - slopeZ * (state.z - before.z);
-      const share = min(1, moved * 5) / moved ** 2;
-      slopeX = clamp(slopeX + error * (state.x - before.x) * share, -1, 1);
-      slopeZ = clamp(slopeZ + error * (state.z - before.z) * share, -1, 1);
-    }
     before.set(state.x, state.y, state.z);
     at.copy(before);
     if (jumped || seen === 0) settle(state.yaw, state.aim);
@@ -372,6 +289,7 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
     const speed = lost ? 0 : hypot(state.vx, state.vz);
     const [dirX, dirZ] = speed > 0.01 ? [state.vx / speed, state.vz / speed] : [-sin(hips), -cos(hips)];
     const wasGoing = going;
+    const braking = smooth(0.4, 1.4, going - speed);
     going += (speed - going) * toward(9, dt);
     fallen = clamp(fallen + (lost ? dt : -dt * 2.4), 0, 1.4);
     cheer += ((won ? 1 : 0) - cheer) * toward(4, dt);
@@ -392,17 +310,22 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
     if (speed > 0.35) {
       const travel = atan2(-dirX, -dirZ);
       const behind = abs(wrap(travel - aim));
-      if (behind > 1.9) back = 1;
-      else if (behind < 1.6) back = 0;
-      const base = travel + back * PI;
-      hips += wrap(base + clamp(wrap(aim - base) * 0.42, -0.65, 0.65) - hips) * toward(11, dt);
-    } else if (abs(wrap(aim - hips)) > (armed ? 0.55 : 0.75) || abs(back) > 1) {
+      // Only with something to shoot at does he run backward. Otherwise he turns round, the way that the rifle does.
+      if (behind > 1.9 && armed) back = 1;
+      else if (behind < 1.6 || back === 2) back = 0;
+      const base = (armed || back ? travel : state.yaw) + back * PI;
+      const turn = wrap(base + clamp(wrap(aim - base) * 0.42, -0.65, 0.65) - hips);
+      hips += clamp(turn * toward(armed ? 11 : 18, dt), -TURN * dt, TURN * dt);
+    } else if (abs(wrap(aim - hips)) > (armed ? 0.55 : 0.75) || back === 2) {
       back = 2;
-      hips += wrap(aim + (armed ? -0.3 : 0) - hips) * toward(7, dt);
+      hips += clamp(wrap(aim + (armed ? -0.3 : 0) - hips) * toward(9, dt), -TURN * dt, TURN * dt);
       if (abs(wrap(aim + (armed ? -0.3 : 0) - hips)) < 0.05) back = 0;
     }
     hips = wrap(hips);
-    const { run, onward, duty, bounce } = walk(speed, dirX, dirZ, dt);
+    const { run, onward, duty, phase, bounce } = footwork.update(
+      { at, hips, speed, dirX, dirZ, braking },
+      dt,
+    );
 
     // He leans into where he goes, into turns, and back as he stops.
     const turning = dt ? clamp(wrap(hips - oldHips) / dt, -5, 5) : 0;
@@ -411,7 +334,14 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
       const side = clamp(-turning * going * 0.011, -0.2, 0.2);
       const [c, s] = [cos(hips), sin(hips)];
       const ahead = 0.045 * going * 0.75 + push;
-      lean.lerp(spare[0].set(dirX * ahead + c * side, 0, dirZ * ahead - s * side), toward(8, dt));
+      const goal = spare[0].set(dirX * ahead + c * side, 0, dirZ * ahead - s * side);
+      // In small steps, so that a slow screen does not throw him about.
+      const parts = Math.ceil(dt * 60);
+      for (let i = 0; i < parts; i++) {
+        swaying.addScaledVector(spare[1].subVectors(goal, lean), (110 * dt) / parts);
+        swaying.multiplyScalar(exp((-15 * dt) / parts));
+        lean.addScaledVector(swaying, dt / parts);
+      }
     }
     const [c, s] = [cos(hips), sin(hips)];
     const tiltAhead = -(lean.x * s + lean.z * c);
@@ -422,7 +352,7 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
     const down = smooth(0.3, 0.85, fallen);
 
     // Hips. They stay low enough for both feet to reach the ground.
-    const crouch = 0.03 + shouldered * 0.035 + run * 0.045 + abs(slopeX * dirX + slopeZ * dirZ) * 0.05;
+    const crouch = 0.03 + shouldered * 0.035 + run * 0.045 + abs(slope(at.x, at.z, atan2(-dirX, -dirZ))) * 0.05;
     const sway = sin(clock * 0.45) * 0.018 * (1 - smooth(0.2, 1, going));
     pelvis.at.set(
       at.x + c * sway,
@@ -435,8 +365,8 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
       -tiltAhead * 0.55,
       -tiltSide * 0.7 + sin(FULL * (phase + 0.25 - duty / 2)) * 0.045 * smooth(0.35, 2, going),
     );
+    let wanted = 0;
     for (const foot of feet) {
-      if (!foot.planted) continue;
       const heel = max(foot.pitch, 0);
       const [fx, fz] = [foot.at.x + sin(foot.yaw) * BALL * cos(heel), foot.at.z + cos(foot.yaw) * BALL * cos(heel)];
       const flat = hypot(fx - pelvis.at.x, fz - pelvis.at.z) - 0.07;
@@ -444,16 +374,21 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
       const highest =
         foot.at.y +
         ANKLE +
-        sin(heel) * BALL +
+        sin(heel) * BALL -
+        slope(foot.at.x, foot.at.z, foot.yaw) * BALL * cos(heel) +
         sqrt(max(long * long - max(flat, 0) ** 2, 0.1)) +
         JOINT.pelvis[1] -
         JOINT.hip[1];
-      pelvis.at.y = min(pelvis.at.y, highest);
+      wanted = max(wanted, (pelvis.at.y - highest) * foot.weight);
     }
+    // They give a little at a time, and no further than a knee bends at a run: past that the heel comes up.
+    wanted = min(wanted, DIP);
+    dip = fresh ? wanted : dip + (wanted - dip) * toward(wanted > dip ? 26 : 13, dt);
+    pelvis.at.y -= dip;
     if (fallen) {
       pelvis.at.y = mix(
         mix(pelvis.at.y, at.y + 0.5, kneel),
-        ground(pelvis.at.x - s * 0.35, pelvis.at.z - c * 0.35) + 0.17,
+        heightAt(pelvis.at.x - s * 0.35, pelvis.at.z - c * 0.35) + 0.17,
         down,
       );
       pelvis.at.x -= s * (kneel * 0.12 + down * 0.4);
@@ -462,7 +397,7 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
       feet.forEach((foot, i) => {
         const [side, behind] = [SIDES[i] * (0.13 + down * 0.05), mix(0.02, i ? 0.26 : 0.4, kneel) + down * 0.12];
         const [x, z] = [at.x + c * side + s * behind, at.z - s * side + c * behind];
-        foot.at.lerp(spare[0].set(x, ground(x, z), z), kneel);
+        foot.at.lerp(spare[0].set(x, heightAt(x, z), z), kneel);
         foot.pitch = mix(foot.pitch, 1.25 + down * 0.25, kneel);
         foot.planted = false;
       });
@@ -562,7 +497,7 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
     }
     if (down) {
       const [x, z] = [at.x - s * 1.25 + c * 0.32, at.z - c * 1.25 - s * 0.32];
-      held.at.set(x, ground(x, z) + 0.03, z);
+      held.at.set(x, heightAt(x, z) + 0.03, z);
       facing(held.turn, hips + 0.5, 0, 1.45);
       low.toward(held, down);
     }
@@ -582,12 +517,12 @@ export function createSoldier(shapes: Shapes, air: Air, paint: Painter) {
       );
     if (down) {
       const [x, z] = [at.x - s * 1.12 - c * 0.42, at.z - c * 1.12 + s * 0.42];
-      held.at.set(x, ground(x, z) + 0.06, z);
+      held.at.set(x, heightAt(x, z) + 0.06, z);
       facing(held.turn, hips + 0.3, 1.5, 0);
       hand.toward(held, down);
     }
     arms();
-    legs();
+    legs(kneel);
     scarf(dt);
     fresh = false;
 

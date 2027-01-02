@@ -126,6 +126,18 @@ describe('walking', () => {
     expect(game.soldier.aim).toBeCloseTo(-Math.PI / 2, 2);
   });
 
+  test('keeps running through a turn, and comes to a stop first only to go back', () => {
+    const slowest = (way: Controls) => {
+      const [game, ground] = [newGame(field()), field()];
+      play(game, ground, 1, north);
+      let least = Infinity;
+      play(game, ground, 1, way, () => ((least = Math.min(least, speedOf(game))), false));
+      return least;
+    };
+    expect(slowest(east)).toBeGreaterThan(4);
+    expect(slowest({ x: 0, z: 1 })).toBeLessThan(1);
+  });
+
   test('uphill is slower than level ground', () => {
     const hill = field({ heightAt: (_x, z) => 100 - z * 0.6 });
     const game = newGame(hill);
